@@ -36,7 +36,14 @@
     "drizzle-orm": "^0.45.4",
     "postgres": "^3.4.9",
     "tailwindcss": "^4.2.2",
+    "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "vite": "^8.0.3"
+  },
+  "allowScripts": {
+    "esbuild@0.18.20": true,
+    "esbuild@0.25.12": true,
+    "esbuild@0.28.2": true,
+    "minimatch@11.0.10": true
   }
 }
