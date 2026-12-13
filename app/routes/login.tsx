@@ -1,23 +1,25 @@
-import { Form, redirect, useActionData, useNavigation } from "react-router";
-import { createUserSession, getSession } from "~/lib/auth.server";
+import { Form, Link, useActionData, useNavigation } from "react-router";
+import { createUserSession, requireGuestSession } from "~/lib/auth.server";
 import { authenticateKemnakerMonev } from "~/lib/kemnaker-auth.server";
 import { db } from "~/db/index.server";
 import { users } from "~/db/schema";
 import { Button } from "~/components/ui/button";
+import { Card } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
-import { Lock, Mail, ArrowRight, ShieldAlert, CheckCircle2, ExternalLink } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
-import { AppLogo } from "~/components/app-logo";
+import { ShieldAlert } from "~/components/icons";
+import { Wordmark } from "~/components/wordmark";
+import { WovenRibbonPattern } from "~/components/woven-ribbon-pattern";
 import { ThemeToggle } from "~/components/theme-toggle";
 import type { Route } from "./+types/login";
 
+export const meta: Route.MetaFunction = () => [
+  { title: "Masuk - LogiaHub" },
+];
+
 export async function loader({ request }: Route.LoaderArgs) {
-  const session = await getSession(request);
-  if (session.get("authenticated") === true && session.get("monev_access_token")) {
-    return redirect("/dashboard");
-  }
+  await requireGuestSession(request);
   return null;
 }
 
@@ -36,11 +38,12 @@ export async function action({ request }: Route.ActionArgs) {
 
   if (!authResult.success || !authResult.access_token) {
     return {
-      error: authResult.error || "Gagal masuk. Periksa email dan password akun Kemnaker Anda.",
+      error:
+        authResult.error ||
+        "Gagal masuk. Periksa email dan password akun Kemnaker Anda.",
     };
   }
 
-  // Persist / update user & refresh token to Supabase
   try {
     if (authResult.user_id) {
       await db
@@ -81,42 +84,58 @@ export default function LoginPage() {
   const isSubmitting = navigation.state === "submitting";
 
   return (
-    <div className="relative flex min-h-screen w-full flex-col items-center justify-center bg-background px-4 py-12">
-      <div className="absolute top-4 right-4 sm:top-6 sm:right-6">
+    <div className="lh-textured-surface flex min-h-dvh flex-col">
+      <WovenRibbonPattern variant="surface" />
+
+      <header className="mx-auto flex w-full max-w-6xl items-center justify-between px-4 pt-4 sm:px-6">
+        <Link
+          to="/"
+          prefetch="render"
+          className="inline-flex min-h-11 items-center text-[13px] text-muted-foreground hover:text-foreground transition-colors"
+        >
+          Kembali ke beranda
+        </Link>
         <ThemeToggle />
-      </div>
-      <div className="w-full max-w-sm space-y-4">
-        {/* Brand Header */}
-        <div className="flex flex-col items-center space-y-1.5 text-center">
-          <AppLogo size="lg" className="shadow-xs" />
-          <h1 className="text-xl font-semibold tracking-tight">ngabsennn</h1>
-          <p className="text-xs text-muted-foreground">Daily Intern Report & MagangHub Monev Generator</p>
-        </div>
+      </header>
 
-        <Card className="border-border bg-card shadow-sm">
-          <CardHeader className="space-y-1 pb-4">
-            <CardTitle className="text-base font-medium">Masuk dengan Akun SIAPkerja</CardTitle>
-            <CardDescription className="text-xs">
-              Gunakan akun Kemnaker / MagangHub Anda untuk autentikasi otomatis presensi.
-            </CardDescription>
-          </CardHeader>
-          <Form method="post">
-            <CardContent className="space-y-3.5">
-              {actionData?.error && (
-                <Alert variant="destructive" className="py-2.5 px-3">
-                  <ShieldAlert className="h-4 w-4" />
-                  <AlertTitle className="text-xs font-semibold">Gagal Masuk</AlertTitle>
-                  <AlertDescription className="text-xs">
-                    {actionData.error}
-                  </AlertDescription>
-                </Alert>
-              )}
+      <main className="flex flex-1 flex-col items-center justify-center px-4 pb-12 pt-4">
+        <div className="w-full max-w-[400px] space-y-6">
+          <div className="space-y-1 text-center">
+            <Link to="/" prefetch="render" className="inline-block">
+              <Wordmark />
+            </Link>
+            <p className="text-[13px] text-muted-foreground">
+              Log harian MagangHub
+            </p>
+          </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="email" className="text-xs font-medium">
-                  Email Akun Kemnaker
-                </Label>
-                <div className="relative">
+          <Card variant="craft" className="p-6 sm:p-8 space-y-6">
+            <div className="space-y-1">
+              <h1 className="text-[22px] font-medium tracking-[-0.02em] text-foreground">
+                Masuk dengan SIAPkerja
+              </h1>
+              <p className="text-[13px] text-muted-foreground">
+                Diverifikasi langsung ke account.kemnaker.go.id.
+              </p>
+            </div>
+
+            {actionData?.error && (
+              <Alert variant="destructive">
+                <ShieldAlert className="size-4" aria-hidden="true" />
+                <AlertTitle>Gagal Masuk</AlertTitle>
+                <AlertDescription>{actionData.error}</AlertDescription>
+              </Alert>
+            )}
+
+            <Form method="post" className="space-y-5">
+              <div className="divide-y divide-border border-y border-border">
+                <div className="space-y-1 py-2.5">
+                  <Label
+                    htmlFor="email"
+                    className="text-[12px] text-muted-foreground"
+                  >
+                    Email Akun Kemnaker
+                  </Label>
                   <Input
                     id="email"
                     name="email"
@@ -124,57 +143,46 @@ export default function LoginPage() {
                     placeholder="nama@email.com"
                     required
                     autoFocus
-                    className="h-9 text-xs pl-8"
+                    className="border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
                   />
-                  <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-2.5 text-muted-foreground">
-                    <Mail className="h-3.5 w-3.5 opacity-60" />
-                  </div>
                 </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="password" className="text-xs font-medium">
-                  Password SIAPkerja
-                </Label>
-                <div className="relative">
+                <div className="space-y-1 py-2.5">
+                  <Label
+                    htmlFor="password"
+                    className="text-[12px] text-muted-foreground"
+                  >
+                    Password SIAPkerja
+                  </Label>
                   <Input
                     id="password"
                     name="password"
                     type="password"
-                    placeholder="••••••••••••"
+                    placeholder="Password akun"
                     required
-                    className="h-9 font-mono text-xs pl-8"
+                    className="border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
                   />
-                  <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-2.5 text-muted-foreground">
-                    <Lock className="h-3.5 w-3.5 opacity-60" />
-                  </div>
                 </div>
               </div>
-            </CardContent>
 
-            <CardFooter className="pt-2">
               <Button
                 type="submit"
-                size="default"
-                className="w-full justify-center gap-2 text-xs font-medium cursor-pointer"
+                size="lg"
+                className="w-full min-h-11"
                 disabled={isSubmitting}
               >
-                <span>{isSubmitting ? "Menghubungkan ke Kemnaker SSO..." : "Masuk ke Dashboard"}</span>
-                <ArrowRight className="h-3.5 w-3.5" />
+                {isSubmitting
+                  ? "Menghubungkan ke SIAPkerja..."
+                  : "Masuk ke Workspace"}
               </Button>
-            </CardFooter>
-          </Form>
-        </Card>
+            </Form>
 
-        <div className="space-y-1 text-center text-[11px] text-muted-foreground">
-          <p>
-            Kredensial langsung diverifikasi ke server resmi <span className="font-semibold text-foreground/80">account.kemnaker.go.id</span> via OAuth SSO.
-          </p>
-          <p className="text-[10px] opacity-75">
-            Password Anda tidak pernah disimpan di server atau database.
-          </p>
+            <p className="text-[12px] leading-relaxed text-muted-foreground">
+              Password hanya dipakai saat handshake OAuth2 dan tidak pernah
+              disimpan di database.
+            </p>
+          </Card>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

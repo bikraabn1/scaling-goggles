@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { Form } from "react-router";
-import { Check, Copy, AlertCircle, FileText, CheckCircle2, Send, Key, RefreshCw, ShieldCheck } from "lucide-react";
+import { Check, Copy, Send, Key, RefreshCw } from "~/components/icons";
 import { Textarea } from "~/components/ui/textarea";
 import { Input } from "~/components/ui/input";
+import { Label } from "~/components/ui/label";
 import { Button } from "~/components/ui/button";
-import { Badge } from "~/components/ui/badge";
+import { RangeBar } from "~/components/range-bar";
 import {
   Dialog,
   DialogContent,
@@ -13,7 +14,6 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-  DialogClose,
 } from "~/components/ui/dialog";
 import type { DailyReport } from "~/lib/llm.server";
 
@@ -29,7 +29,9 @@ export function ReportForm({
   isSubmittingMonev = false,
 }: ReportFormProps) {
   const [kegiatan, setKegiatan] = useState(initialReport?.uraian_kegiatan || "");
-  const [pembelajaran, setPembelajaran] = useState(initialReport?.pembelajaran || "");
+  const [pembelajaran, setPembelajaran] = useState(
+    initialReport?.pembelajaran || ""
+  );
   const [kendala, setKendala] = useState(initialReport?.kendala || "");
   const [customToken, setCustomToken] = useState("");
   const [showTokenInput, setShowTokenInput] = useState(false);
@@ -52,242 +54,224 @@ export function ReportForm({
     await copyToClipboard(formatted, "all");
   };
 
-  const renderBadge = (charCount: number) => {
-    const isValid = charCount >= 150 && charCount <= 200;
-    const isTooShort = charCount > 0 && charCount < 150;
-    const isTooLong = charCount > 200;
-
-    return (
-      <div className="flex items-center gap-1.5">
-        <Badge
-          variant="outline"
-          className={`font-mono text-[11px] font-medium px-2 py-0.5 transition-colors ${
-            isValid
-              ? "border-emerald-500/40 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10"
-              : isTooLong
-              ? "border-rose-500/40 text-rose-600 dark:text-rose-400 bg-rose-500/10"
-              : isTooShort
-              ? "border-amber-500/40 text-amber-600 dark:text-amber-400 bg-amber-500/10"
-              : "border-border text-muted-foreground bg-muted/40"
-          }`}
-        >
-          {isValid && <CheckCircle2 className="h-3 w-3 text-emerald-500 mr-0.5" />}
-          {charCount} / 200 huruf
-        </Badge>
-        {isTooShort && (
-          <span className="hidden sm:inline-flex text-[11px] text-amber-600 dark:text-amber-400 items-center gap-0.5">
-            <AlertCircle className="h-3 w-3" /> Kurang {150 - charCount}
-          </span>
-        )}
-        {isTooLong && (
-          <span className="hidden sm:inline-flex text-[11px] text-rose-600 dark:text-rose-400 items-center gap-0.5">
-            <AlertCircle className="h-3 w-3" /> Lebih {charCount - 200}
-          </span>
-        )}
-      </div>
-    );
-  };
-
-  const canSubmit = kegiatan.trim().length > 0 && pembelajaran.trim().length > 0 && kendala.trim().length > 0;
+  const canSubmit =
+    kegiatan.trim().length > 0 &&
+    pembelajaran.trim().length > 0 &&
+    kendala.trim().length > 0;
 
   return (
     <div className="space-y-6">
-      {/* Action Bar Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-4">
-        <div className="space-y-0.5">
-          <div className="flex items-center gap-2">
-            <div className="flex h-6 w-6 items-center justify-center rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
-              <FileText className="h-3.5 w-3.5" />
-            </div>
-            <h2 className="text-sm font-semibold tracking-tight">Draft Laporan Harian</h2>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Target ketat: 150 - 200 huruf per poin. Live indicator menandai kesesuaian draf.
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
+        <div className="space-y-1">
+          <h2 className="text-[22px] font-medium tracking-[-0.02em] text-foreground">
+            Draf laporan harian
+          </h2>
+          <p className="text-[13px] text-muted-foreground">
+            Target Kemnaker 150 sampai 200 huruf per bagian.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex items-center gap-2">
           <Button
             type="button"
             size="sm"
             variant="outline"
             onClick={copyAll}
             disabled={!kegiatan && !pembelajaran && !kendala}
-            className="h-8 gap-1.5 text-xs font-medium cursor-pointer border-border hover:bg-muted"
           >
             {copiedKey === "all" ? (
               <>
-                <Check className="h-3.5 w-3.5 text-emerald-500" />
-                <span className="text-emerald-600 dark:text-emerald-400 font-medium">Semua Tersalin!</span>
+                <Check
+                  className="size-4"
+                  style={{ color: "var(--lh-ok)" }}
+                  aria-hidden="true"
+                />
+                <span>Tersalin</span>
               </>
             ) : (
               <>
-                <Copy className="h-3.5 w-3.5 text-blue-500" />
-                <span>Salin Semua</span>
+                <Copy className="size-4" aria-hidden="true" />
+                <span>Salin semua</span>
               </>
             )}
           </Button>
 
-          <button
+          <Button
             type="button"
+            size="sm"
+            variant={showTokenInput ? "secondary" : "outline"}
             onClick={() => setShowTokenInput(!showTokenInput)}
-            className="flex h-8 items-center gap-1 rounded-md border border-border px-2 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
+            aria-expanded={showTokenInput}
+            aria-label="Token"
             title="Pengaturan Token Monev MagangHub"
           >
-            <Key className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Token</span>
-          </button>
+            <Key className="size-4" aria-hidden="true" />
+            <span>Token</span>
+          </Button>
         </div>
       </div>
 
-      {/* Token Input Drawer/Collapse if needed */}
       {showTokenInput && (
-        <div className="rounded-lg border border-border bg-muted/30 p-3.5 space-y-2 text-xs">
-          <div className="flex items-center justify-between">
-            <span className="font-semibold text-foreground flex items-center gap-1.5">
-              <Key className="h-3.5 w-3.5 text-amber-500" />
+        <div className="space-y-2 border-b border-border pb-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Label
+              htmlFor="field-custom-token"
+              className="text-[13px] font-medium text-foreground"
+            >
               Override Bearer Token (Opsional)
-            </span>
+            </Label>
             {hasEnvCredentials && (
-              <Badge variant="secondary" className="text-[10px] bg-emerald-500/10 text-emerald-600 border border-emerald-500/20">
-                Auto-Login SSO Aktif (.env)
-              </Badge>
+              <span
+                className="text-[12px] font-medium"
+                style={{ color: "var(--lh-ok)" }}
+              >
+                Auto-login SSO aktif
+              </span>
             )}
           </div>
-          <p className="text-[11px] text-muted-foreground">
-            Secara default aplikasi login otomatis via Kemnaker SSO. Isi kolom ini hanya jika ingin override manual dengan token tertentu.
+          <p className="text-[12px] text-muted-foreground leading-relaxed">
+            Secara default aplikasi login otomatis melalui Kemnaker SSO. Isi
+            kolom ini hanya jika ingin override manual.
           </p>
           <Input
+            id="field-custom-token"
             type="password"
-            placeholder="Paste Bearer token manual jika diperlukan (eyJ...)"
+            placeholder="Tempel Bearer token manual jika diperlukan (eyJ...)"
             value={customToken}
             onChange={(e) => setCustomToken(e.target.value)}
-            className="h-8 text-xs font-mono bg-background"
+            className="bg-muted/40"
           />
         </div>
       )}
 
-      {/* Field 1: Uraian Kegiatan */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400 text-[10px] font-bold">
-              1
-            </span>
-            <label className="text-xs font-semibold text-foreground">
+      <div className="divide-y divide-border">
+        {/* Field 1: Uraian Kegiatan */}
+        <div className="space-y-2.5 pb-6">
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="field-uraian" className="text-[14px] font-medium">
               Uraian Kegiatan
-            </label>
-          </div>
-          <div className="flex items-center gap-2">
-            {renderBadge(kegiatan.length)}
+            </Label>
             <Button
               type="button"
               variant="ghost"
-              size="icon-xs"
+              size="icon"
               onClick={() => copyToClipboard(kegiatan, "kegiatan")}
               disabled={!kegiatan}
+              aria-label="Salin Uraian Kegiatan"
               title="Salin Uraian Kegiatan"
-              className="cursor-pointer"
             >
               {copiedKey === "kegiatan" ? (
-                <Check className="h-3.5 w-3.5 text-emerald-500" />
+                <Check
+                  className="size-4"
+                  style={{ color: "var(--lh-ok)" }}
+                  aria-hidden="true"
+                />
               ) : (
-                <Copy className="h-3.5 w-3.5 text-muted-foreground" />
+                <Copy
+                  className="size-4 text-muted-foreground"
+                  aria-hidden="true"
+                />
               )}
             </Button>
           </div>
+          <RangeBar label="Rentang valid" count={kegiatan.length} />
+          <Textarea
+            id="field-uraian"
+            value={kegiatan}
+            onChange={(e) => setKegiatan(e.target.value)}
+            placeholder="Rangkuman pekerjaan teknis yang dikerjakan hari ini..."
+            rows={3}
+            className="resize-none bg-muted/40"
+          />
         </div>
-        <Textarea
-          value={kegiatan}
-          onChange={(e) => setKegiatan(e.target.value)}
-          placeholder="Rangkuman pekerjaan teknis yang dikerjakan hari ini..."
-          rows={3}
-          className="min-h-[92px] text-xs leading-relaxed resize-none bg-background focus-visible:ring-1 focus-visible:border-blue-500/50"
-        />
-      </div>
 
-      {/* Field 2: Pembelajaran yang Diperoleh */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-purple-500/15 text-purple-600 dark:text-purple-400 text-[10px] font-bold">
-              2
-            </span>
-            <label className="text-xs font-semibold text-foreground">
+        {/* Field 2: Pembelajaran yang Diperoleh */}
+        <div className="space-y-2.5 py-6">
+          <div className="flex items-center justify-between gap-2">
+            <Label
+              htmlFor="field-pembelajaran"
+              className="text-[14px] font-medium"
+            >
               Pembelajaran yang Diperoleh
-            </label>
-          </div>
-          <div className="flex items-center gap-2">
-            {renderBadge(pembelajaran.length)}
+            </Label>
             <Button
               type="button"
               variant="ghost"
-              size="icon-xs"
+              size="icon"
               onClick={() => copyToClipboard(pembelajaran, "pembelajaran")}
               disabled={!pembelajaran}
+              aria-label="Salin Pembelajaran"
               title="Salin Pembelajaran"
-              className="cursor-pointer"
             >
               {copiedKey === "pembelajaran" ? (
-                <Check className="h-3.5 w-3.5 text-emerald-500" />
+                <Check
+                  className="size-4"
+                  style={{ color: "var(--lh-ok)" }}
+                  aria-hidden="true"
+                />
               ) : (
-                <Copy className="h-3.5 w-3.5 text-muted-foreground" />
+                <Copy
+                  className="size-4 text-muted-foreground"
+                  aria-hidden="true"
+                />
               )}
             </Button>
           </div>
+          <RangeBar label="Rentang valid" count={pembelajaran.length} />
+          <Textarea
+            id="field-pembelajaran"
+            value={pembelajaran}
+            onChange={(e) => setPembelajaran(e.target.value)}
+            placeholder="Insight teknis, arsitektur, atau pemahaman alur yang didapat..."
+            rows={3}
+            className="resize-none bg-muted/40"
+          />
         </div>
-        <Textarea
-          value={pembelajaran}
-          onChange={(e) => setPembelajaran(e.target.value)}
-          placeholder="Insight teknis, arsitektur, atau pemahaman flow yang didapat..."
-          rows={3}
-          className="min-h-[92px] text-xs leading-relaxed resize-none bg-background focus-visible:ring-1 focus-visible:border-purple-500/50"
-        />
-      </div>
 
-      {/* Field 3: Kendala */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px] font-bold">
-              3
-            </span>
-            <label className="text-xs font-semibold text-foreground">
+        {/* Field 3: Kendala yang Dihadapi */}
+        <div className="space-y-2.5 pt-6">
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="field-kendala" className="text-[14px] font-medium">
               Kendala yang Dihadapi
-            </label>
-          </div>
-          <div className="flex items-center gap-2">
-            {renderBadge(kendala.length)}
+            </Label>
             <Button
               type="button"
               variant="ghost"
-              size="icon-xs"
+              size="icon"
               onClick={() => copyToClipboard(kendala, "kendala")}
               disabled={!kendala}
+              aria-label="Salin Kendala"
               title="Salin Kendala"
-              className="cursor-pointer"
             >
               {copiedKey === "kendala" ? (
-                <Check className="h-3.5 w-3.5 text-emerald-500" />
+                <Check
+                  className="size-4"
+                  style={{ color: "var(--lh-ok)" }}
+                  aria-hidden="true"
+                />
               ) : (
-                <Copy className="h-3.5 w-3.5 text-muted-foreground" />
+                <Copy
+                  className="size-4 text-muted-foreground"
+                  aria-hidden="true"
+                />
               )}
             </Button>
           </div>
+          <RangeBar label="Rentang valid" count={kendala.length} />
+          <Textarea
+            id="field-kendala"
+            value={kendala}
+            onChange={(e) => setKendala(e.target.value)}
+            placeholder="Kendala yang dihadapi atau catatan bahwa implementasi berjalan lancar..."
+            rows={3}
+            className="resize-none bg-muted/40"
+          />
         </div>
-        <Textarea
-          value={kendala}
-          onChange={(e) => setKendala(e.target.value)}
-          placeholder="Kendala yang dihadapi (atau 'Tidak ada kendala yang berarti dalam pengerjaan tugas hari ini')..."
-          rows={3}
-          className="min-h-[92px] text-xs leading-relaxed resize-none bg-background focus-visible:ring-1 focus-visible:border-amber-500/50"
-        />
       </div>
 
-      {/* Form Submission to Monev MagangHub */}
-      <div className="pt-2 border-t border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <p className="text-[11px] text-muted-foreground">
-          Pastikan draf sudah sesuai sebelum menembak langsung ke server Monev Kemnaker.
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
+        <p className="text-[13px] text-muted-foreground">
+          Periksa kembali sebelum dikirim ke portal Kemnaker.
         </p>
 
         <Dialog open={isConfirmOpen} onOpenChange={setIsConfirmOpen}>
@@ -295,79 +279,86 @@ export function ReportForm({
             render={
               <Button
                 type="button"
+                size="lg"
                 disabled={!canSubmit || isSubmittingMonev}
-                className="w-full sm:w-auto gap-2 text-xs font-semibold cursor-pointer shadow-sm bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-700 hover:to-indigo-800 text-white border-0 transition-all"
+                className="w-full sm:w-auto"
               >
                 {isSubmittingMonev ? (
                   <>
-                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                    <RefreshCw
+                      className="size-4 animate-spin"
+                      aria-hidden="true"
+                    />
                     <span>Mengirim ke MagangHub...</span>
                   </>
                 ) : (
                   <>
-                    <Send className="h-3.5 w-3.5" />
-                    <span>Kirim Langsung ke Monev MagangHub</span>
+                    <Send className="size-4" aria-hidden="true" />
+                    <span>Kirim presensi ke MagangHub</span>
                   </>
                 )}
               </Button>
             }
           />
 
-          <DialogContent className="sm:max-w-md">
+          <DialogContent className="sm:max-w-md max-h-[88dvh] overflow-y-auto">
             <DialogHeader>
-              <div className="flex items-center gap-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
-                  <ShieldCheck className="h-4 w-4" />
-                </div>
-                <div>
-                  <DialogTitle className="text-sm font-semibold">Konfirmasi Presensi MagangHub</DialogTitle>
-                  <DialogDescription className="text-xs">
-                    Kirim laporan harian hari ini ke portal resmi Monev Kemnaker.
-                  </DialogDescription>
-                </div>
-              </div>
+              <DialogTitle>Konfirmasi Presensi MagangHub</DialogTitle>
+              <DialogDescription>
+                Kirim laporan harian hari ini ke portal resmi Monev Kemnaker.
+              </DialogDescription>
             </DialogHeader>
 
-            <div className="space-y-2.5 rounded-lg border border-border bg-muted/40 p-3 text-xs">
-              <div className="space-y-0.5">
-                <span className="font-semibold text-foreground text-[11px]">1. Uraian Kegiatan ({kegiatan.length} huruf):</span>
-                <p className="line-clamp-2 text-muted-foreground text-[11px] font-mono">{kegiatan}</p>
+            <div className="divide-y divide-border border-y border-border text-[13px]">
+              <div className="space-y-1 py-3">
+                <span className="lh-num text-[12px] font-medium text-foreground">
+                  Uraian Kegiatan ({kegiatan.length} huruf)
+                </span>
+                <p className="line-clamp-2 text-[12px] text-muted-foreground">
+                  {kegiatan}
+                </p>
               </div>
-              <div className="space-y-0.5">
-                <span className="font-semibold text-foreground text-[11px]">2. Pembelajaran ({pembelajaran.length} huruf):</span>
-                <p className="line-clamp-2 text-muted-foreground text-[11px] font-mono">{pembelajaran}</p>
+              <div className="space-y-1 py-3">
+                <span className="lh-num text-[12px] font-medium text-foreground">
+                  Pembelajaran ({pembelajaran.length} huruf)
+                </span>
+                <p className="line-clamp-2 text-[12px] text-muted-foreground">
+                  {pembelajaran}
+                </p>
               </div>
-              <div className="space-y-0.5">
-                <span className="font-semibold text-foreground text-[11px]">3. Kendala ({kendala.length} huruf):</span>
-                <p className="line-clamp-2 text-muted-foreground text-[11px] font-mono">{kendala}</p>
+              <div className="space-y-1 py-3">
+                <span className="lh-num text-[12px] font-medium text-foreground">
+                  Kendala ({kendala.length} huruf)
+                </span>
+                <p className="line-clamp-2 text-[12px] text-muted-foreground">
+                  {kendala}
+                </p>
               </div>
             </div>
 
-            <DialogFooter className="gap-2 sm:gap-0">
-              <DialogClose
-                render={
-                  <Button type="button" variant="ghost" size="sm" className="text-xs cursor-pointer">
-                    Batal
-                  </Button>
-                }
-              />
-
-              <Form
-                method="post"
-                onSubmit={() => setIsConfirmOpen(false)}
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsConfirmOpen(false)}
               >
+                Batal
+              </Button>
+
+              <Form method="post" onSubmit={() => setIsConfirmOpen(false)}>
                 <input type="hidden" name="intent" value="submit_monev" />
                 <input type="hidden" name="activity_log" value={kegiatan} />
-                <input type="hidden" name="lesson_learned" value={pembelajaran} />
+                <input
+                  type="hidden"
+                  name="lesson_learned"
+                  value={pembelajaran}
+                />
                 <input type="hidden" name="obstacles" value={kendala} />
                 <input type="hidden" name="customToken" value={customToken} />
 
-                <Button
-                  type="submit"
-                  size="sm"
-                  className="w-full sm:w-auto gap-1.5 text-xs font-semibold cursor-pointer shadow-sm bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-700 hover:to-indigo-800 text-white"
-                >
-                  <Send className="h-3.5 w-3.5" />
+                <Button type="submit" size="sm" className="w-full sm:w-auto">
+                  <Send className="size-4" aria-hidden="true" />
                   <span>Ya, Kirim Sekarang</span>
                 </Button>
               </Form>

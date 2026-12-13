@@ -1,25 +1,21 @@
-import { useState } from "react";
-import { History, Copy, Check, Calendar, ChevronDown, ChevronUp, CheckCircle2, Clock } from "lucide-react";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-  DialogClose,
-} from "~/components/ui/dialog";
+import { useState, Fragment } from "react";
+import { Copy, Check, ChevronDown, ChevronUp } from "~/components/icons";
+import { Card } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
-import { Badge } from "~/components/ui/badge";
 import type { AttendanceLog } from "~/db/schema";
 
-interface AttendanceHistoryDialogProps {
+interface AttendanceHistoryPanelProps {
   attendances: AttendanceLog[];
+  onClose: () => void;
 }
 
-export function AttendanceHistoryDialog({ attendances }: AttendanceHistoryDialogProps) {
-  const [open, setOpen] = useState(false);
-  const [expandedId, setExpandedId] = useState<number | null>(attendances[0]?.id || null);
+export function AttendanceHistoryPanel({
+  attendances,
+  onClose,
+}: AttendanceHistoryPanelProps) {
+  const [expandedId, setExpandedId] = useState<number | null>(
+    attendances[0]?.id || null
+  );
   const [copiedId, setCopiedId] = useState<number | null>(null);
 
   const toggleExpand = (id: number) => {
@@ -38,177 +34,162 @@ export function AttendanceHistoryDialog({ attendances }: AttendanceHistoryDialog
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 gap-1.5 text-xs text-muted-foreground hover:text-foreground cursor-pointer"
-            title="Riwayat Presensi MagangHub"
-          >
-            <History className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Riwayat</span>
-            {attendances.length > 0 && (
-              <span className="rounded-full bg-primary/15 text-primary px-1.5 py-0.2 text-[10px] font-mono font-bold">
-                {attendances.length}
-              </span>
-            )}
-          </Button>
-        }
-      />
+    <Card
+      variant="craft"
+      role="region"
+      aria-label="Riwayat Presensi MagangHub"
+      className="p-5 sm:p-6 space-y-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h2 className="text-[18px] font-medium tracking-[-0.02em] text-foreground">
+            Riwayat presensi MagangHub
+          </h2>
+          <p className="text-[13px] text-muted-foreground">
+            Daftar log harian yang sudah dikirim ke portal Kemnaker.
+          </p>
+        </div>
+        <Button type="button" variant="outline" size="sm" onClick={onClose}>
+          Tutup
+        </Button>
+      </div>
 
-      <DialogContent className="max-w-xl max-h-[85vh] flex flex-col">
-        <DialogHeader>
-          <div className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded-sm bg-primary/10 text-primary border border-primary/20">
-              <History className="h-4 w-4" />
-            </div>
-            <div>
-              <DialogTitle className="text-sm font-semibold tracking-tight">
-                Riwayat Presensi MagangHub
-              </DialogTitle>
-              <DialogDescription className="text-xs text-muted-foreground">
-                Daftar log aktivitas harian yang telah berhasil disubmit ke Kemnaker.
-              </DialogDescription>
-            </div>
-          </div>
-        </DialogHeader>
+      {attendances.length === 0 ? (
+        <div className="border-y border-border py-10 text-center space-y-1">
+          <p className="text-[14px] font-medium text-foreground">
+            Belum ada riwayat presensi yang tersimpan.
+          </p>
+          <p className="text-[13px] text-muted-foreground">
+            Presensi yang dikirim melalui workspace ini akan tercatat di sini.
+          </p>
+        </div>
+      ) : (
+        <div className="overflow-x-auto border-y border-border">
+          <table className="w-full min-w-[560px] text-left text-[13px]">
+            <thead className="text-muted-foreground">
+              <tr>
+                <th className="py-2.5 pr-4 font-medium">Tanggal</th>
+                <th className="px-4 py-2.5 font-medium">ID</th>
+                <th className="px-4 py-2.5 font-medium">Huruf</th>
+                <th className="px-4 py-2.5 font-medium">Status</th>
+                <th className="py-2.5 pl-4 font-medium text-right">Aksi</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {attendances.map((item) => {
+                const isExpanded = expandedId === item.id;
+                const isApproved = item.approvalStatus === "APPROVED";
+                const chars = `${item.activityLog.length} / ${item.lessonLearned.length} / ${item.obstacles.length}`;
 
-        <div className="flex-1 overflow-y-auto space-y-3 py-2 pr-1">
-          {attendances.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-border p-8 text-center bg-muted/10">
-              <Clock className="mx-auto h-8 w-8 text-muted-foreground/50 mb-2" />
-              <p className="text-xs font-medium text-foreground">
-                Belum ada riwayat presensi yang tersimpan.
-              </p>
-              <p className="text-[11px] text-muted-foreground mt-0.5">
-                Presensi yang Anda submit via web app ini akan otomatis tercatat di sini.
-              </p>
-            </div>
-          ) : (
-            attendances.map((item) => {
-              const isExpanded = expandedId === item.id;
-              const isApproved = item.approvalStatus === "APPROVED";
-
-              return (
-                <div
-                  key={item.id}
-                  className="rounded-lg border border-border bg-card shadow-2xs overflow-hidden transition-all"
-                >
-                  {/* Item Header */}
-                  <div
-                    onClick={() => toggleExpand(item.id)}
-                    className="flex items-center justify-between p-3 cursor-pointer hover:bg-muted/30 transition-colors"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <div className="flex h-6 w-6 items-center justify-center rounded bg-primary/10 text-primary shrink-0">
-                        <Calendar className="h-3 w-3" />
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-semibold text-foreground">
-                            {item.date}
-                          </span>
-                          <Badge
-                            variant="outline"
-                            className={`text-[10px] px-1.5 py-0 font-medium ${
-                              isApproved
-                                ? "border-emerald-500/40 text-emerald-600 bg-emerald-500/10"
-                                : "border-blue-500/40 text-blue-600 bg-blue-500/10"
-                            }`}
+                return (
+                  <Fragment key={item.id}>
+                    <tr>
+                      <td className="lh-num py-3 pr-4 text-foreground">
+                        {item.date}
+                      </td>
+                      <td className="lh-num px-4 py-3 text-muted-foreground">
+                        {item.monevAttendanceId
+                          ? `#${item.monevAttendanceId}`
+                          : "Tanpa ID"}
+                      </td>
+                      <td className="lh-num px-4 py-3 text-muted-foreground">
+                        {chars}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className="text-[12px] font-medium"
+                          style={{
+                            color: isApproved
+                              ? "var(--lh-ok)"
+                              : "var(--lh-ink)",
+                          }}
+                        >
+                          {isApproved ? "Disetujui" : "Terkirim"}
+                        </span>
+                      </td>
+                      <td className="py-2 pl-4 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            aria-expanded={isExpanded}
+                            onClick={() => toggleExpand(item.id)}
                           >
-                            {item.approvalStatus || "SUBMITTED"}
-                          </Badge>
+                            {isExpanded ? (
+                              <ChevronUp className="size-4" aria-hidden="true" />
+                            ) : (
+                              <ChevronDown
+                                className="size-4"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span>{isExpanded ? "Tutup" : "Lihat"}</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => copyLog(item)}
+                            aria-label={`Salin draf tanggal ${item.date}`}
+                            title="Salin seluruh draf laporan"
+                          >
+                            {copiedId === item.id ? (
+                              <Check
+                                className="size-4"
+                                style={{ color: "var(--lh-ok)" }}
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <Copy
+                                className="size-4 text-muted-foreground"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </Button>
                         </div>
-                        {item.monevAttendanceId && (
-                          <span className="text-[10px] text-muted-foreground font-mono">
-                            ID: #{item.monevAttendanceId}
-                          </span>
-                        )}
-                      </div>
-                    </div>
+                      </td>
+                    </tr>
 
-                    <div className="flex items-center gap-1">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          copyLog(item);
-                        }}
-                        className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground cursor-pointer"
-                        title="Salin seluruh draf laporan"
-                      >
-                        {copiedId === item.id ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-500" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
-                        )}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="h-7 w-7 p-0 text-muted-foreground cursor-pointer"
-                      >
-                        {isExpanded ? (
-                          <ChevronUp className="h-3.5 w-3.5" />
-                        ) : (
-                          <ChevronDown className="h-3.5 w-3.5" />
-                        )}
-                      </Button>
-                    </div>
-                  </div>
-
-                  {/* Expanded Content */}
-                  {isExpanded && (
-                    <div className="border-t border-border/60 bg-muted/20 p-3.5 space-y-3 text-xs">
-                      <div className="space-y-1">
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground font-mono">
-                          1. Uraian Kegiatan ({item.activityLog.length} huruf)
-                        </span>
-                        <p className="rounded bg-card p-2 text-foreground/90 border border-border/50 text-xs leading-relaxed">
-                          {item.activityLog}
-                        </p>
-                      </div>
-
-                      <div className="space-y-1">
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground font-mono">
-                          2. Pembelajaran ({item.lessonLearned.length} huruf)
-                        </span>
-                        <p className="rounded bg-card p-2 text-foreground/90 border border-border/50 text-xs leading-relaxed">
-                          {item.lessonLearned}
-                        </p>
-                      </div>
-
-                      <div className="space-y-1">
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground font-mono">
-                          3. Kendala ({item.obstacles.length} huruf)
-                        </span>
-                        <p className="rounded bg-card p-2 text-foreground/90 border border-border/50 text-xs leading-relaxed">
-                          {item.obstacles}
-                        </p>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          )}
+                    {isExpanded && (
+                      <tr className="bg-muted/35">
+                        <td colSpan={5} className="px-4 py-4">
+                          <div className="grid grid-cols-1 gap-4 md:grid-cols-3 text-[13px]">
+                            <div className="space-y-1">
+                              <span className="lh-num text-[12px] font-medium text-muted-foreground">
+                                Uraian kegiatan ({item.activityLog.length} huruf)
+                              </span>
+                              <p className="leading-relaxed text-foreground">
+                                {item.activityLog}
+                              </p>
+                            </div>
+                            <div className="space-y-1">
+                              <span className="lh-num text-[12px] font-medium text-muted-foreground">
+                                Pembelajaran ({item.lessonLearned.length} huruf)
+                              </span>
+                              <p className="leading-relaxed text-foreground">
+                                {item.lessonLearned}
+                              </p>
+                            </div>
+                            <div className="space-y-1">
+                              <span className="lh-num text-[12px] font-medium text-muted-foreground">
+                                Kendala ({item.obstacles.length} huruf)
+                              </span>
+                              <p className="leading-relaxed text-foreground">
+                                {item.obstacles}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
-
-        <div className="pt-2 border-t border-border flex justify-end">
-          <DialogClose
-            render={
-              <Button variant="outline" size="sm" className="h-8 text-xs cursor-pointer">
-                Tutup
-              </Button>
-            }
-          />
-        </div>
-      </DialogContent>
-    </Dialog>
+      )}
+    </Card>
   );
 }
