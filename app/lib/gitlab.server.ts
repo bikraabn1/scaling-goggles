@@ -1,4 +1,7 @@
+import dns from "node:dns";
 import { Agent } from "undici";
+
+dns.setDefaultResultOrder("ipv4first");
 
 export interface GitLabCommit {
   id: string;
@@ -17,6 +20,24 @@ const gitlabAgent = new Agent({
     rejectUnauthorized: false,
   },
 });
+
+const GITLAB_CACHE_TTL_MS = 45_000;
+const gitlabCommitsCache = new Map<
+  string,
+  {
+    expiresAt: number;
+    value: {
+      commits: GitLabCommit[];
+      recentCommits: GitLabCommit[];
+      filteredCount: number;
+      error?: string;
+    };
+  }
+>();
+
+export function invalidateGitLabCommitsCache() {
+  gitlabCommitsCache.clear();
+}
 
 export async function fetchTodayGitLabCommits(configOverride?: {
   baseUrl?: string | null;
@@ -41,6 +62,15 @@ export async function fetchTodayGitLabCommits(configOverride?: {
       filteredCount: 0,
       error: "GitLab configuration is incomplete. Check GITLAB_BASE_URL, GITLAB_PROJECT_ID, and GITLAB_TOKEN in .env",
     };
+  }
+
+  const useCache = !process.env.VITEST;
+  const cacheKey = `${baseUrl}|${projectId}|${token.slice(-6)}|${authorName || ""}`;
+  if (useCache) {
+    const cached = gitlabCommitsCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
   }
 
   // Calculate beginning of today in WIB (UTC+7)
@@ -69,6 +99,7 @@ export async function fetchTodayGitLabCommits(configOverride?: {
         "PRIVATE-TOKEN": token,
         Accept: "application/json",
       },
+      signal: AbortSignal.timeout(5000),
       // @ts-ignore
       dispatcher: gitlabAgent,
     });
@@ -120,11 +151,20 @@ export async function fetchTodayGitLabCommits(configOverride?: {
     // Latest 5 commits regardless of date (for preview and fallback)
     const recentCommits = cleanCommits.slice(0, 5);
 
-    return {
+    const result = {
       commits: todayCommits,
       recentCommits,
       filteredCount,
     };
+
+    if (useCache) {
+      gitlabCommitsCache.set(cacheKey, {
+        expiresAt: Date.now() + GITLAB_CACHE_TTL_MS,
+        value: result,
+      });
+    }
+
+    return result;
   } catch (err: any) {
     return {
       commits: [],
