@@ -1,8 +1,14 @@
 import { useState, useEffect } from "react";
-import { Contrast } from "lucide-react";
+import { Moon, Sun } from "~/components/icons";
 import { Button } from "~/components/ui/button";
 
-export function ThemeToggle({ className }: { className?: string }) {
+export function ThemeToggle({
+  className,
+  light = false,
+}: {
+  className?: string;
+  light?: boolean;
+}) {
   const [isDark, setIsDark] = useState(false);
 
   useEffect(() => {
@@ -21,17 +27,41 @@ export function ThemeToggle({ className }: { className?: string }) {
     }
   };
 
+  if (light) {
+    return (
+      <button
+        type="button"
+        onClick={toggleTheme}
+        title={isDark ? "Beralih ke mode terang" : "Beralih ke mode gelap"}
+        aria-label="Toggle theme"
+        aria-pressed={isDark}
+        className={`inline-flex size-11 items-center justify-center rounded-full border border-white/25 text-white hover:bg-white/10 transition-colors ${className || ""}`}
+      >
+        {isDark ? (
+          <Sun className="size-4" aria-hidden="true" />
+        ) : (
+          <Moon className="size-4" aria-hidden="true" />
+        )}
+      </button>
+    );
+  }
+
   return (
     <Button
-      variant="ghost"
-      size="sm"
+      variant="outline"
+      size="icon"
       type="button"
       onClick={toggleTheme}
-      className={`h-8 w-8 p-0 cursor-pointer text-muted-foreground hover:text-foreground ${className || ""}`}
+      className={className}
       title={isDark ? "Beralih ke mode terang" : "Beralih ke mode gelap"}
       aria-label="Toggle theme"
+      aria-pressed={isDark}
     >
-      <Contrast className="h-4 w-4 transition-transform duration-300 hover:rotate-180" />
+      {isDark ? (
+        <Sun className="size-4 text-foreground" aria-hidden="true" />
+      ) : (
+        <Moon className="size-4 text-foreground" aria-hidden="true" />
+      )}
     </Button>
   );
 }

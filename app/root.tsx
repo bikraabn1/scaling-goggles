@@ -1,32 +1,25 @@
 import {
   isRouteErrorResponse,
   Links,
+  Link,
   Meta,
   Outlet,
   Scripts,
   ScrollRestoration,
 } from "react-router";
+import { Wordmark } from "~/components/wordmark";
+import { Card } from "~/components/ui/card";
 
 import type { Route } from "./+types/root";
 import "./app.css";
 
 export const links: Route.LinksFunction = () => [
   { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
-  { rel: "preconnect", href: "https://fonts.googleapis.com" },
-  {
-    rel: "preconnect",
-    href: "https://fonts.gstatic.com",
-    crossOrigin: "anonymous",
-  },
-  {
-    rel: "stylesheet",
-    href: "https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&display=swap",
-  },
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="id">
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -59,15 +52,15 @@ export default function App() {
 }
 
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
-  let message = "Oops!";
-  let details = "An unexpected error occurred.";
+  let message = "Terjadi Kesalahan";
+  let details = "Terjadi kesalahan yang tidak terduga pada aplikasi.";
   let stack: string | undefined;
 
   if (isRouteErrorResponse(error)) {
-    message = error.status === 404 ? "404" : "Error";
+    message = error.status === 404 ? "404" : `Error ${error.status}`;
     details =
       error.status === 404
-        ? "The requested page could not be found."
+        ? "Halaman yang Anda cari tidak ditemukan."
         : error.statusText || details;
   } else if (import.meta.env.DEV && error && error instanceof Error) {
     details = error.message;
@@ -75,14 +68,23 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   }
 
   return (
-    <main className="pt-16 p-4 container mx-auto">
-      <h1>{message}</h1>
-      <p>{details}</p>
-      {stack && (
-        <pre className="w-full p-4 overflow-x-auto">
-          <code>{stack}</code>
-        </pre>
-      )}
+    <main className="min-h-dvh bg-background text-foreground flex items-center justify-center p-4">
+      <Card variant="craft" className="w-full max-w-md p-6 space-y-4">
+        <Wordmark />
+        <h1 className="text-[20px] font-medium tracking-[-0.02em]">{message}</h1>
+        <p className="text-[14px] text-muted-foreground leading-relaxed">{details}</p>
+        <Link
+          to="/"
+          className="inline-flex min-h-11 items-center text-[14px] text-foreground underline underline-offset-4 hover:text-muted-foreground transition-colors"
+        >
+          Kembali ke beranda
+        </Link>
+        {stack && (
+          <pre className="craft-squircle w-full rounded-[12px] bg-muted p-3 overflow-x-auto text-[12px]">
+            <code>{stack}</code>
+          </pre>
+        )}
+      </Card>
     </main>
   );
 }
