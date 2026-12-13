@@ -6,4 +6,5 @@ export default [
   route("logout", "routes/logout.tsx"),
   route("dashboard", "routes/dashboard.tsx"),
   route("api/cron/attendance", "routes/api.cron.attendance.ts"),
+  route("*", "routes/catch-all.tsx"),
 ] satisfies RouteConfig;

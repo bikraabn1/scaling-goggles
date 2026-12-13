@@ -27,16 +27,34 @@ export async function getSession(request: Request) {
   return sessionStorage.getSession(cookieHeader);
 }
 
+export function isAuthenticatedSession(
+  session: Awaited<ReturnType<typeof getSession>>
+): boolean {
+  return (
+    session.get("authenticated") === true &&
+    Boolean(session.get("monev_access_token"))
+  );
+}
+
+export async function isAuthenticatedRequest(request: Request): Promise<boolean> {
+  const session = await getSession(request);
+  return isAuthenticatedSession(session);
+}
+
+export async function requireGuestSession(request: Request): Promise<void> {
+  if (await isAuthenticatedRequest(request)) {
+    throw redirect("/dashboard");
+  }
+}
+
 export async function requireUserSession(request: Request): Promise<{
   session: Awaited<ReturnType<typeof getSession>>;
   user: UserSessionData;
 }> {
   const session = await getSession(request);
-  const isAuthenticated = session.get("authenticated") === true;
-  const monevAccessToken = session.get("monev_access_token");
 
-  if (!isAuthenticated || !monevAccessToken) {
-    throw redirect("/login");
+  if (!isAuthenticatedSession(session)) {
+    throw redirect("/");
   }
 
   const user: UserSessionData = {
@@ -78,7 +96,7 @@ export async function createUserSession(
 
 export async function destroyUserSession(request: Request) {
   const session = await getSession(request);
-  return redirect("/login", {
+  return redirect("/", {
     headers: {
       "Set-Cookie": await sessionStorage.destroySession(session),
     },
