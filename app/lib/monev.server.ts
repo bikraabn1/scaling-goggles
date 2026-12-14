@@ -153,3 +153,80 @@ export async function submitToMonevMagangHub(params: {
     };
   }
 }
+
+export async function checkMonevTodayStatus(params: {
+  accessToken: string;
+  refreshToken?: string;
+}): Promise<{
+  ok: boolean;
+  hasAttendance?: boolean;
+  isOffDay?: boolean;
+  holidayName?: string;
+  newAccessToken?: string;
+  newRefreshToken?: string;
+}> {
+  let token = params.accessToken.trim();
+  if (!token) {
+    return { ok: false };
+  }
+
+  const doRequest = async (tokenToUse: string) => {
+    const cleanToken = tokenToUse.startsWith("Bearer ")
+      ? tokenToUse.slice(7).trim()
+      : tokenToUse;
+
+    return fetch(
+      "https://monev-api.maganghub.kemnaker.go.id/api/v1/users/me/home",
+      {
+        method: "GET",
+        headers: {
+          Accept: "application/json, text/plain, */*",
+          Origin: "https://monev.maganghub.kemnaker.go.id",
+          Referer: "https://monev.maganghub.kemnaker.go.id/",
+          "User-Agent": USER_AGENT,
+          Authorization: `Bearer ${cleanToken}`,
+        },
+        signal: AbortSignal.timeout(6000),
+      }
+    );
+  };
+
+  let newAccessToken: string | undefined;
+  let newRefreshToken: string | undefined;
+
+  try {
+    let response = await doRequest(token);
+
+    if (response.status === 401 && params.refreshToken) {
+      const refreshed = await refreshMonevToken(params.refreshToken);
+      if (refreshed.success && refreshed.access_token) {
+        token = refreshed.access_token;
+        newAccessToken = refreshed.access_token;
+        newRefreshToken = refreshed.refresh_token;
+        response = await doRequest(token);
+      }
+    }
+
+    if (!response.ok) {
+      return { ok: false, newAccessToken, newRefreshToken };
+    }
+
+    const json: any = await response.json().catch(() => null);
+    if (!json?.data) {
+      return { ok: false, newAccessToken, newRefreshToken };
+    }
+
+    return {
+      ok: true,
+      hasAttendance: Boolean(json.data.has_attendance),
+      isOffDay: Boolean(
+        json.data.is_holiday || json.data.is_scheduled_off_day
+      ),
+      holidayName: json.data.holiday?.name,
+      newAccessToken,
+      newRefreshToken,
+    };
+  } catch {
+    return { ok: false, newAccessToken, newRefreshToken };
+  }
+}

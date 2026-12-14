@@ -1,8 +1,15 @@
 import { Resend } from "resend";
 
-const resendApiKey = process.env.RESEND_API_KEY;
-const resend = resendApiKey ? new Resend(resendApiKey) : null;
-const fromEmail = process.env.RESEND_FROM_EMAIL || "LogiaHub <onboarding@resend.dev>";
+function getResendConfig() {
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  const fromEmail =
+    process.env.RESEND_FROM_EMAIL?.trim() ||
+    "LogiaHub <onboarding@resend.dev>";
+  return {
+    resend: apiKey ? new Resend(apiKey) : null,
+    fromEmail,
+  };
+}
 
 const emailHeaderHtml = `
   <div style="margin-bottom: 20px; padding-bottom: 14px; border-bottom: 1px solid #e2e8f0;">
@@ -36,16 +43,31 @@ export async function sendAttendanceSuccessEmail(params: {
   dateStr: string;
   monevId?: string;
   isFallbackReview?: boolean;
+  fallbackReason?: "recent_commits" | "activity_continuation";
   activityLog: string;
 }): Promise<SendEmailResult> {
+  const { resend, fromEmail } = getResendConfig();
   if (!resend) {
     console.warn("[EmailService] RESEND_API_KEY tidak disetel. Email sukses di-skip.");
     return { success: false, error: "RESEND_API_KEY tidak disetel." };
   }
 
+  const isContinuation = params.fallbackReason === "activity_continuation";
   const subject = params.isFallbackReview
-    ? `[LogiaHub] Presensi Berhasil (Mode Review Commit) - ${params.dateStr}`
+    ? isContinuation
+      ? `[LogiaHub] Presensi Berhasil (Mode Lanjutan Aktivitas) - ${params.dateStr}`
+      : `[LogiaHub] Presensi Berhasil (Mode Review Commit) - ${params.dateStr}`
     : `[LogiaHub] Presensi MagangHub Berhasil - ${params.dateStr}`;
+
+  const fallbackBanner = params.isFallbackReview
+    ? `<div style="background-color: #fef3c7; border: 1px solid #fde68a; padding: 12px; border-radius: 8px; margin: 16px 0; font-size: 13px; color: #92400e;">
+         <b>Info Mode Fallback:</b> ${
+           isContinuation
+             ? "Repository GitLab internal tidak dapat dijangkau dari server atau belum ada commit baru, sehingga sistem menyusun laporan dari aktivitas default dan riwayat laporan terakhir Anda."
+             : "Karena tidak ada commit baru hari ini setelah penundaan, sistem merangkum aktivitas review & QA testing berdasarkan 5 commit terakhir Anda."
+         }
+       </div>`
+    : "";
 
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
@@ -54,13 +76,7 @@ export async function sendAttendanceSuccessEmail(params: {
       <p style="color: #0d1b38;">Halo <b>${params.userName}</b>,</p>
       <p style="color: #4f5e7a;">Laporan presensi MagangHub Anda untuk tanggal <b>${params.dateStr}</b> telah berhasil dikirim ke Kemnaker.</p>
 
-      ${
-        params.isFallbackReview
-          ? `<div style="background-color: #fef3c7; border: 1px solid #fde68a; padding: 12px; border-radius: 8px; margin: 16px 0; font-size: 13px; color: #92400e;">
-               <b>Info Mode Fallback:</b> Karena tidak ada commit baru hari ini setelah penundaan 2 jam, sistem merangkum aktivitas review & QA testing berdasarkan 5 commit terakhir Anda.
-             </div>`
-          : ""
-      }
+      ${fallbackBanner}
 
       <div style="background-color: #f7f9fc; border: 1px solid #e2e8f0; padding: 16px; border-radius: 8px; margin: 16px 0;">
         <p style="margin: 0 0 8px 0; font-size: 13px; font-weight: 600; color: #092053;">Ringkasan Uraian Kegiatan:</p>
@@ -95,7 +111,7 @@ export async function sendAttendanceSuccessEmail(params: {
 }
 
 /**
- * Kirim email notifikasi bahwa commit hari ini 0, sistem menunda 2 jam
+ * Kirim email notifikasi bahwa commit hari ini 0, sistem menunda 1 jam
  */
 export async function sendWaitingCommitEmail(params: {
   to: string;
@@ -103,6 +119,7 @@ export async function sendWaitingCommitEmail(params: {
   dateStr: string;
   retryTimeStr: string;
 }): Promise<SendEmailResult> {
+  const { resend, fromEmail } = getResendConfig();
   if (!resend) {
     console.warn("[EmailService] RESEND_API_KEY tidak disetel. Email waiting di-skip.");
     return { success: false, error: "RESEND_API_KEY tidak disetel." };
@@ -118,7 +135,7 @@ export async function sendWaitingCommitEmail(params: {
 
       <div style="background-color: #fffbeb; border: 1px solid #fde68a; padding: 14px; border-radius: 8px; margin: 16px 0; font-size: 13px; color: #92400e; line-height: 1.5;">
         <b>Tindakan Sistem:</b><br />
-        Sistem akan <b>menunda presensi selama 2 jam</b> (sekitar pukul <b>${params.retryTimeStr}</b>) untuk memberi Anda waktu melakukan commit kode.<br /><br />
+        Sistem akan <b>menunda presensi selama 1 jam</b> (sekitar pukul <b>${params.retryTimeStr}</b>) untuk memberi Anda waktu melakukan commit kode.<br /><br />
         <i>Jika sampai jadwal retry tetap belum ada commit baru, sistem akan otomatis merangkum presensi dengan mode "Review & Testing 5 Commit Terakhir" agar presensi Anda tidak terlewat.</i>
       </div>
 
@@ -157,6 +174,7 @@ export async function sendAttendanceErrorEmail(params: {
   dateStr: string;
   errorMessage: string;
 }): Promise<SendEmailResult> {
+  const { resend, fromEmail } = getResendConfig();
   if (!resend) {
     console.warn("[EmailService] RESEND_API_KEY tidak disetel. Email error di-skip.");
     return { success: false, error: "RESEND_API_KEY tidak disetel." };
@@ -201,6 +219,63 @@ export async function sendAttendanceErrorEmail(params: {
     return { success: true, id: data?.id };
   } catch (err: any) {
     console.error("[EmailService] Exception kirim email error:", err);
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Kirim email diagnostik untuk verifikasi koneksi Resend dan trigger auto-absen
+ */
+export async function sendCronTestEmail(params: {
+  to: string;
+  userName: string;
+  dateStr: string;
+  statusSummary: string;
+  monevId?: string | null;
+}): Promise<SendEmailResult> {
+  const { resend, fromEmail } = getResendConfig();
+  if (!resend) {
+    console.warn("[EmailService] RESEND_API_KEY tidak disetel. Email test di-skip.");
+    return { success: false, error: "RESEND_API_KEY tidak disetel." };
+  }
+
+  const subject = `[LogiaHub] Tes Koneksi Auto-Absen & Email - ${params.dateStr}`;
+  const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
+      ${emailHeaderHtml}
+      <h2 style="color: #092053; margin-top: 0; font-weight: 600;">Tes Koneksi Auto-Absen Berhasil</h2>
+      <p style="color: #0d1b38;">Halo <b>${params.userName}</b>,</p>
+      <p style="color: #4f5e7a;">Email ini mengonfirmasi bahwa layanan pengiriman email Resend dan endpoint cron otomatis LogiaHub pada tanggal <b>${params.dateStr}</b> aktif dan berfungsi dengan baik.</p>
+
+      <div style="background-color: #f7f9fc; border: 1px solid #e2e8f0; padding: 16px; border-radius: 8px; margin: 16px 0;">
+        <p style="margin: 0 0 8px 0; font-size: 13px; font-weight: 600; color: #092053;">Status Saat Ini:</p>
+        <p style="margin: 0; font-size: 13px; color: #0d1b38; line-height: 1.5;">${params.statusSummary}</p>
+        ${params.monevId ? `<p style="margin: 10px 0 0 0; font-size: 12px; color: #4f5e7a;">ID Presensi Kemnaker: #${params.monevId}</p>` : ""}
+        <p style="margin: 10px 0 0 0; font-size: 12px; color: #4f5e7a;">Waktu pengujian (UTC): ${new Date().toISOString()}</p>
+      </div>
+
+      <p style="font-size: 12px; color: #64748b; margin-top: 24px; border-top: 1px solid #e8eef8; padding-top: 12px;">
+        Email ini dikirim otomatis oleh LogiaHub.
+      </p>
+    </div>
+  `;
+
+  try {
+    const { data, error } = await resend.emails.send({
+      from: fromEmail,
+      to: params.to,
+      subject,
+      html,
+    });
+
+    if (error) {
+      console.error("[EmailService] Gagal kirim email test:", error);
+      return { success: false, error: error.message };
+    }
+
+    return { success: true, id: data?.id };
+  } catch (err: any) {
+    console.error("[EmailService] Exception kirim email test:", err);
     return { success: false, error: err.message };
   }
 }

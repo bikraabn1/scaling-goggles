@@ -1,19 +1,26 @@
 name: Trigger Auto Attendance Cron
 
 on:
-  schedule:
-    # Berjalan tiap 15 menit pada jam kerja sore (08:00 - 12:45 UTC = 15:00 - 19:45 WIB) Senin - Jumat
-    - cron: '*/15 8-12 * * 1-5'
-  workflow_dispatch: # Memungkinkan trigger manual lewat tombol "Run workflow" di GitHub Actions
+  # Jadwal utama berjalan otomatis tiap 15 menit via Cloudflare Cron Trigger (scaling-goggles-cron).
+  # Workflow ini disediakan untuk trigger manual melalui tombol "Run workflow".
+  workflow_dispatch:
 
 jobs:
   auto-attendance:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger Ngabsennn Webhook
+      - name: Trigger LogiaHub Attendance Webhook
+        env:
+          RAW_APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          RESPONSE=$(curl -s -w "\n%{http_code}" -X POST "https://${{ secrets.APP_URL }}/api/cron/attendance" \
-            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+          TARGET_HOST="${RAW_APP_URL:-scaling-goggles.bikraabn.workers.dev}"
+          TARGET_HOST="${TARGET_HOST#https://}"
+          TARGET_HOST="${TARGET_HOST#http://}"
+          TARGET_HOST="${TARGET_HOST%/}"
+
+          RESPONSE=$(curl -s -w "\n%{http_code}" -X POST "https://${TARGET_HOST}/api/cron/attendance" \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
             -H "Content-Type: application/json")
 
           HTTP_CODE=$(echo "$RESPONSE" | tail -n1)

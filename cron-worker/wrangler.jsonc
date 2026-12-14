@@ -1,0 +1,17 @@
+{
+  "name": "scaling-goggles-cron",
+  "main": "index.mjs",
+  "compatibility_date": "2026-12-08",
+  "triggers": {
+    "crons": ["*/15 * * * 1-5"]
+  },
+  "services": [
+    {
+      "binding": "APP",
+      "service": "scaling-goggles"
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}

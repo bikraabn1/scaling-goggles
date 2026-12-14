@@ -103,6 +103,55 @@ describe("llm.server", () => {
     );
   });
 
+  it("normalizes report fields to 150-200 chars and includes previousReport context when enabled", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  uraian_kegiatan: "Melanjutkan fitur dashboard.",
+                  pembelajaran:
+                    "Belajar sangat banyak hal mengenai arsitektur React Router, manajemen state, caching server-side, integrasi Cloudflare Workers, pengujian otomatis End-to-End dengan Playwright, serta optimasi performa antarmuka pengguna secara menyeluruh.",
+                  kendala: "Tidak ada kendala.",
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await generateDailyReportFromCommits([], {
+      additionalActivity: "Diskusi desain UI",
+      previousReport: {
+        uraian_kegiatan: "Merancang struktur navigasi sidebar baru.",
+        pembelajaran: "Memahami alur data loader pada React Router.",
+        kendala: "Tidak ada kendala berarti.",
+      },
+      enforceLengthRange: true,
+    });
+
+    expect(res.error).toBeUndefined();
+    expect(res.report).toBeDefined();
+    expect(res.report!.uraian_kegiatan.length).toBeGreaterThanOrEqual(150);
+    expect(res.report!.uraian_kegiatan.length).toBeLessThanOrEqual(200);
+    expect(res.report!.pembelajaran.length).toBeGreaterThanOrEqual(150);
+    expect(res.report!.pembelajaran.length).toBeLessThanOrEqual(200);
+    expect(res.report!.kendala.length).toBeGreaterThanOrEqual(150);
+    expect(res.report!.kendala.length).toBeLessThanOrEqual(200);
+
+    const body = JSON.parse(
+      (fetchMock.mock.calls[0][1] as RequestInit).body as string
+    );
+    expect(body.messages[1].content).toContain(
+      "Merancang struktur navigasi sidebar baru."
+    );
+  });
+
   it("handles upstream HTTP errors cleanly", async () => {
     vi.stubGlobal(
       "fetch",

@@ -2,14 +2,21 @@ import type { Route } from "./+types/api.cron.attendance";
 import { db } from "~/db/index.server";
 import { logServerError } from "~/lib/error.server";
 import { users, userConfigs, attendanceLogs, attendanceRetryQueue } from "~/db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, desc } from "drizzle-orm";
 import { fetchTodayGitLabCommits } from "~/lib/gitlab.server";
-import { generateDailyReportFromCommits } from "~/lib/llm.server";
-import { submitToMonevMagangHub } from "~/lib/monev.server";
+import {
+  generateDailyReportFromCommits,
+  type DailyReport,
+} from "~/lib/llm.server";
+import {
+  checkMonevTodayStatus,
+  submitToMonevMagangHub,
+} from "~/lib/monev.server";
 import {
   sendAttendanceSuccessEmail,
   sendWaitingCommitEmail,
   sendAttendanceErrorEmail,
+  sendCronTestEmail,
 } from "~/lib/email.server";
 
 export async function action({ request }: Route.ActionArgs) {
@@ -25,6 +32,14 @@ export async function action({ request }: Route.ActionArgs) {
   if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
     return Response.json({ error: "Unauthorized: Invalid CRON_SECRET" }, { status: 401 });
   }
+
+  const urlTestEmail = new URL(request.url).searchParams.get("testEmail") === "1";
+  let body: { testEmail?: boolean } = {};
+  const contentType = request.headers.get("content-type") || "";
+  if (contentType.includes("application/json")) {
+    body = (await request.json().catch(() => ({}))) || {};
+  }
+  const shouldTestEmail = Boolean(urlTestEmail || body?.testEmail);
 
   // Waktu saat ini dalam WIB (UTC+7)
   const now = new Date();
@@ -43,7 +58,14 @@ export async function action({ request }: Route.ActionArgs) {
     userId: string;
     userName: string;
     status: string;
+    monevAttendanceId?: string | null;
     message?: string;
+    emailTest?: {
+      sent: boolean;
+      id?: string;
+      to: string;
+      error?: string;
+    };
   }> = [];
 
   try {
@@ -60,8 +82,72 @@ export async function action({ request }: Route.ActionArgs) {
     for (const item of activeConfigs) {
       const { user, config } = item;
       const targetEmail = config.notifyEmail?.trim() || user.email;
+      let activeAccessToken = user.monevAccessToken || "";
+      let activeRefreshToken = user.monevRefreshToken || undefined;
 
-      // 1. Guard: Cek apakah user sudah absen hari ini
+      const persistRefreshedTokens = async (
+        newAccess?: string,
+        newRefresh?: string
+      ) => {
+        if (!newAccess && !newRefresh) return;
+        if (newAccess) activeAccessToken = newAccess;
+        if (newRefresh) activeRefreshToken = newRefresh;
+        try {
+          await db
+            .update(users)
+            .set({
+              ...(newAccess ? { monevAccessToken: newAccess } : {}),
+              ...(newRefresh ? { monevRefreshToken: newRefresh } : {}),
+              updatedAt: now,
+            })
+            .where(eq(users.id, user.id));
+        } catch (tokenErr) {
+          logServerError("CronWebhook:persistRefreshedTokens", tokenErr);
+        }
+      };
+
+      const maybeSendTestEmail = async (
+        statusSummary: string,
+        monevId?: string | null
+      ) => {
+        if (!shouldTestEmail) return undefined;
+        const emailRes = await sendCronTestEmail({
+          to: targetEmail,
+          userName: user.name,
+          dateStr: todayDateStr,
+          statusSummary,
+          monevId,
+        });
+        return {
+          sent: emailRes.success,
+          id: emailRes.id,
+          to: targetEmail,
+          error: emailRes.error,
+        };
+      };
+
+      const getPreviousAttendanceReport = async (): Promise<DailyReport | null> => {
+        try {
+          const rows = await db
+            .select()
+            .from(attendanceLogs)
+            .where(eq(attendanceLogs.userId, user.id))
+            .orderBy(desc(attendanceLogs.submittedAt))
+            .limit(1);
+          const last = rows[0];
+          if (!last) return null;
+          return {
+            uraian_kegiatan: last.activityLog,
+            pembelajaran: last.lessonLearned,
+            kendala: last.obstacles,
+          };
+        } catch (prevErr) {
+          logServerError("CronWebhook:previousAttendance", prevErr);
+          return null;
+        }
+      };
+
+      // 1. Guard: Cek apakah user sudah absen hari ini di DB lokal
       const existingAttendance = await db
         .select()
         .from(attendanceLogs)
@@ -69,11 +155,18 @@ export async function action({ request }: Route.ActionArgs) {
         .limit(1);
 
       if (existingAttendance.length > 0) {
+        const monevId = existingAttendance[0].monevAttendanceId;
+        const emailTest = await maybeSendTestEmail(
+          "Presensi hari ini sudah tercatat di database LogiaHub. Pengujian trigger Auto-Absen dan Resend Email berjalan normal.",
+          monevId
+        );
         results.push({
           userId: user.id,
           userName: user.name,
           status: "ALREADY_SUBMITTED",
+          monevAttendanceId: monevId,
           message: "Presensi hari ini sudah pernah disubmit.",
+          ...(emailTest ? { emailTest } : {}),
         });
         continue;
       }
@@ -104,6 +197,18 @@ export async function action({ request }: Route.ActionArgs) {
 
       // Jika belum waktunya dan belum ada antrean retry -> skip
       if (!isTimeReached && !hasRetryWaiting) {
+        if (shouldTestEmail) {
+          const emailTest = await maybeSendTestEmail(
+            `Jadwal auto-absen aktif pukul ${config.scheduledTime} WIB (belum masuk jam jadwal).`
+          );
+          results.push({
+            userId: user.id,
+            userName: user.name,
+            status: "NOT_SCHEDULED_YET",
+            message: `Jadwal auto-absen aktif pukul ${config.scheduledTime} WIB.`,
+            emailTest,
+          });
+        }
         continue;
       }
 
@@ -116,7 +221,6 @@ export async function action({ request }: Route.ActionArgs) {
         const oneHourMs = 60 * 60 * 1000;
 
         if (elapsedSinceLastAttemptMs < oneHourMs) {
-          // Belum 1 jam sejak percobaan sebelumnya, tunggu run berikutnya
           results.push({
             userId: user.id,
             userName: user.name,
@@ -126,14 +230,50 @@ export async function action({ request }: Route.ActionArgs) {
           continue;
         }
 
-        // Sudah 1 jam atau lebih sejak percobaan sebelumnya!
-        // Jika sudah retry minimal 1x sebelumnya dan sekarang masih commit 0, izinkan masuk mode fallback
         if (retry.retryCount >= 1) {
           isFallbackReview = true;
         }
       }
 
-      // 3. Ambil commit GitLab
+      // 3. Guard resmi: Cek status hari ini langsung dari Monev MagangHub (/users/me/home)
+      const monevStatus = await checkMonevTodayStatus({
+        accessToken: activeAccessToken,
+        refreshToken: activeRefreshToken,
+      });
+      await persistRefreshedTokens(
+        monevStatus.newAccessToken,
+        monevStatus.newRefreshToken
+      );
+
+      if (monevStatus.ok && monevStatus.isOffDay) {
+        const msg = monevStatus.holidayName
+          ? `Hari libur resmi: ${monevStatus.holidayName}`
+          : "Jadwal hari libur posisi magang.";
+        const emailTest = await maybeSendTestEmail(msg);
+        results.push({
+          userId: user.id,
+          userName: user.name,
+          status: "OFF_DAY",
+          message: msg,
+          ...(emailTest ? { emailTest } : {}),
+        });
+        continue;
+      }
+
+      if (monevStatus.ok && monevStatus.hasAttendance) {
+        const msg = "Presensi hari ini sudah tercatat langsung di portal MagangHub.";
+        const emailTest = await maybeSendTestEmail(msg);
+        results.push({
+          userId: user.id,
+          userName: user.name,
+          status: "ALREADY_SUBMITTED_MONEV",
+          message: msg,
+          ...(emailTest ? { emailTest } : {}),
+        });
+        continue;
+      }
+
+      // 4. Ambil commit GitLab dengan smart fallback untuk LAN privat / commit kosong
       const gitlabData = await fetchTodayGitLabCommits({
         baseUrl: config.gitlabBaseUrl,
         projectId: config.gitlabProjectId,
@@ -141,29 +281,37 @@ export async function action({ request }: Route.ActionArgs) {
         authorName: config.gitlabAuthorName,
       });
 
+      let commitMessages: string[] = [];
+      let previousReport: DailyReport | null = null;
+      let usedFallback = false;
+      let fallbackReason: "recent_commits" | "activity_continuation" | undefined;
+
       if (gitlabData.error) {
-        await sendAttendanceErrorEmail({
-          to: targetEmail,
-          userName: user.name,
-          dateStr: todayDateStr,
-          errorMessage: `Gagal mengambil commit GitLab: ${gitlabData.error}`,
-        });
+        logServerError("CronWebhook:GitLab", gitlabData.error);
+        const prevLog = await getPreviousAttendanceReport();
+        if (config.defaultNonCodingActivity?.trim() || prevLog) {
+          previousReport = prevLog;
+          usedFallback = true;
+          fallbackReason = "activity_continuation";
+        } else {
+          await sendAttendanceErrorEmail({
+            to: targetEmail,
+            userName: user.name,
+            dateStr: todayDateStr,
+            errorMessage: `Gagal mengambil commit GitLab dan belum ada aktivitas default maupun riwayat laporan: ${gitlabData.error}`,
+          });
 
-        results.push({
-          userId: user.id,
-          userName: user.name,
-          status: "GITLAB_ERROR",
-          message: gitlabData.error,
-        });
-        continue;
-      }
-
-      // 4. Skenario Commit 0
-      if (gitlabData.commits.length === 0) {
-        // Jika belum masuk mode fallback review (misal baru percobaan 1 atau belum lewat 1 jam kedua)
+          results.push({
+            userId: user.id,
+            userName: user.name,
+            status: "GITLAB_ERROR",
+            message: gitlabData.error,
+          });
+          continue;
+        }
+      } else if (gitlabData.commits.length === 0) {
         if (!isFallbackReview) {
           if (!hasRetryWaiting) {
-            // Percobaan pertama commit 0 -> Catat antrean baru
             await db.insert(attendanceRetryQueue).values({
               userId: user.id,
               date: todayDateStr,
@@ -173,7 +321,6 @@ export async function action({ request }: Route.ActionArgs) {
               status: "WAITING_RETRY",
             });
           } else {
-            // Percobaan ke-2 commit 0 -> update lastAttemptAt dan tambah retryCount
             await db
               .update(attendanceRetryQueue)
               .set({
@@ -189,7 +336,6 @@ export async function action({ request }: Route.ActionArgs) {
               );
           }
 
-          // Estimasi jam retry (+1 jam)
           const nextRetryDate = new Date(wibDate.getTime() + 60 * 60 * 1000);
           const retryTimeStr = `${String(nextRetryDate.getUTCHours()).padStart(2, "0")}:${String(nextRetryDate.getUTCMinutes()).padStart(2, "0")} WIB`;
 
@@ -209,28 +355,42 @@ export async function action({ request }: Route.ActionArgs) {
           continue;
         }
 
-        // Sudah retry dan tetap 0 commit -> Masuk fallback 5 commit terakhir
-        if (gitlabData.recentCommits.length === 0) {
-          await sendAttendanceErrorEmail({
-            to: targetEmail,
-            userName: user.name,
-            dateStr: todayDateStr,
-            errorMessage: "Tidak ada commit baru maupun recent commits di repository GitLab.",
-          });
-          continue;
+        if (gitlabData.recentCommits.length > 0) {
+          commitMessages = gitlabData.recentCommits.map((c) => c.title);
+          usedFallback = true;
+          fallbackReason = "recent_commits";
+        } else {
+          const prevLog = await getPreviousAttendanceReport();
+          if (config.defaultNonCodingActivity?.trim() || prevLog) {
+            previousReport = prevLog;
+            usedFallback = true;
+            fallbackReason = "activity_continuation";
+          } else {
+            await sendAttendanceErrorEmail({
+              to: targetEmail,
+              userName: user.name,
+              dateStr: todayDateStr,
+              errorMessage: "Tidak ada commit baru maupun recent commits di repository GitLab.",
+            });
+            results.push({
+              userId: user.id,
+              userName: user.name,
+              status: "NO_ACTIVITY_SOURCE",
+              message: "Tidak ada commit maupun aktivitas default untuk menyusun laporan.",
+            });
+            continue;
+          }
         }
+      } else {
+        commitMessages = gitlabData.commits.map((c) => c.title);
       }
 
-      // 5. Tentukan commits target
-      const targetCommits =
-        gitlabData.commits.length > 0 ? gitlabData.commits : gitlabData.recentCommits;
-
-      const commitMessages = targetCommits.map((c) => c.title);
-
-      // 6. Generate laporan via AI LLM
+      // 5. Generate laporan via AI LLM dengan guardrail 150-200 karakter
       const aiResult = await generateDailyReportFromCommits(commitMessages, {
         additionalActivity: config.defaultNonCodingActivity,
-        isFallbackReview: gitlabData.commits.length === 0,
+        isFallbackReview: usedFallback,
+        previousReport,
+        enforceLengthRange: true,
       });
 
       if (aiResult.error || !aiResult.report) {
@@ -240,22 +400,31 @@ export async function action({ request }: Route.ActionArgs) {
           dateStr: todayDateStr,
           errorMessage: `Gagal menghasilkan ringkasan AI: ${aiResult.error || "Laporan kosong"}`,
         });
+        results.push({
+          userId: user.id,
+          userName: user.name,
+          status: "LLM_ERROR",
+          message: aiResult.error || "Laporan kosong",
+        });
         continue;
       }
 
-      // 7. Submit ke MagangHub Kemnaker
-      const accessToken = user.monevAccessToken || "";
-      const refreshToken = user.monevRefreshToken || undefined;
-
+      // 6. Submit ke MagangHub Kemnaker
       const submission = await submitToMonevMagangHub({
         activity_log: aiResult.report.uraian_kegiatan,
         lesson_learned: aiResult.report.pembelajaran,
         obstacles: aiResult.report.kendala,
-        accessToken,
-        refreshToken,
+        accessToken: activeAccessToken,
+        refreshToken: activeRefreshToken,
         latitude: config.officeLatitude,
         longitude: config.officeLongitude,
       });
+
+      // Simpan token baru hasil rotasi baik saat sukses maupun gagal
+      await persistRefreshedTokens(
+        submission.newAccessToken,
+        submission.newRefreshToken
+      );
 
       if (!submission.success) {
         await sendAttendanceErrorEmail({
@@ -274,7 +443,7 @@ export async function action({ request }: Route.ActionArgs) {
         continue;
       }
 
-      // 8. Simpan log presensi sukses ke database
+      // 7. Simpan log presensi sukses ke database
       await db.insert(attendanceLogs).values({
         userId: user.id,
         date: todayDateStr,
@@ -282,7 +451,7 @@ export async function action({ request }: Route.ActionArgs) {
         lessonLearned: aiResult.report.pembelajaran,
         obstacles: aiResult.report.kendala,
         monevAttendanceId: submission.data?.id ? String(submission.data.id) : null,
-        approvalStatus: "SUBMITTED",
+        approvalStatus: submission.data?.approval_status || "SUBMITTED",
         submittedAt: now,
       });
 
@@ -299,13 +468,14 @@ export async function action({ request }: Route.ActionArgs) {
           );
       }
 
-      // 9. Kirim email konfirmasi sukses
+      // 8. Kirim email konfirmasi sukses
       await sendAttendanceSuccessEmail({
         to: targetEmail,
         userName: user.name,
         dateStr: todayDateStr,
         monevId: submission.data?.id ? String(submission.data.id) : undefined,
-        isFallbackReview: gitlabData.commits.length === 0,
+        isFallbackReview: usedFallback,
+        fallbackReason,
         activityLog: aiResult.report.uraian_kegiatan,
       });
 
@@ -313,7 +483,13 @@ export async function action({ request }: Route.ActionArgs) {
         userId: user.id,
         userName: user.name,
         status: "SUCCESS",
-        message: gitlabData.commits.length === 0 ? "Sukses via fallback 5 commit." : "Sukses normal.",
+        monevAttendanceId: submission.data?.id ? String(submission.data.id) : null,
+        message:
+          fallbackReason === "activity_continuation"
+            ? "Sukses via fallback lanjutan aktivitas."
+            : fallbackReason === "recent_commits"
+            ? "Sukses via fallback 5 commit."
+            : "Sukses normal.",
       });
     }
 

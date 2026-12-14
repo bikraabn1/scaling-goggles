@@ -25,17 +25,21 @@ vi.mock("~/lib/llm.server", () => ({
 }));
 
 const submitMonevMock = vi.fn();
+const checkMonevMock = vi.fn();
 vi.mock("~/lib/monev.server", () => ({
   submitToMonevMagangHub: (...args: unknown[]) => submitMonevMock(...args),
+  checkMonevTodayStatus: (...args: unknown[]) => checkMonevMock(...args),
 }));
 
 const sendSuccessEmailMock = vi.fn();
 const sendWaitingEmailMock = vi.fn();
 const sendErrorEmailMock = vi.fn();
+const sendCronTestEmailMock = vi.fn();
 vi.mock("~/lib/email.server", () => ({
   sendAttendanceSuccessEmail: (...args: unknown[]) => sendSuccessEmailMock(...args),
   sendWaitingCommitEmail: (...args: unknown[]) => sendWaitingEmailMock(...args),
   sendAttendanceErrorEmail: (...args: unknown[]) => sendErrorEmailMock(...args),
+  sendCronTestEmail: (...args: unknown[]) => sendCronTestEmailMock(...args),
 }));
 
 import { action } from "~/routes/api.cron.attendance";
@@ -47,8 +51,10 @@ function makeSelectChain(result: unknown[]) {
   chain.where = () => {
     const p = Promise.resolve(result) as Promise<unknown[]> & {
       limit: () => Promise<unknown[]>;
+      orderBy: () => { limit: () => Promise<unknown[]> };
     };
     p.limit = () => Promise.resolve(result);
+    p.orderBy = () => ({ limit: () => Promise.resolve(result) });
     return p;
   };
   return chain;
@@ -65,9 +71,16 @@ describe("api.cron.attendance action", () => {
     fetchCommitsMock.mockReset();
     generateReportMock.mockReset();
     submitMonevMock.mockReset();
+    checkMonevMock.mockReset();
+    checkMonevMock.mockResolvedValue({
+      ok: true,
+      hasAttendance: false,
+      isOffDay: false,
+    });
     sendSuccessEmailMock.mockReset();
     sendWaitingEmailMock.mockReset();
     sendErrorEmailMock.mockReset();
+    sendCronTestEmailMock.mockReset();
   });
 
   afterEach(() => {
@@ -216,6 +229,7 @@ describe("api.cron.attendance action", () => {
         userId: "u-1",
         userName: "Budi",
         status: "SUCCESS",
+        monevAttendanceId: "5511",
         message: "Sukses normal.",
       },
     ]);
@@ -228,5 +242,156 @@ describe("api.cron.attendance action", () => {
         isFallbackReview: false,
       })
     );
+  });
+
+  it("falls back to default activity + previous report on GitLab LAN error and persists rotated tokens", async () => {
+    selectMock
+      .mockReturnValueOnce(
+        makeSelectChain([
+          {
+            user: {
+              id: "u-1",
+              email: "bikra@example.com",
+              name: "Bikra",
+              monevAccessToken: "old-tok",
+              monevRefreshToken: "old-ref",
+            },
+            config: {
+              userId: "u-1",
+              gitlabBaseUrl: "https://gitlab.perpuskita.id",
+              gitlabProjectId: "80",
+              gitlabToken: "glpat-1",
+              gitlabAuthorName: "bikraabn1",
+              officeLatitude: -7.56,
+              officeLongitude: 110.81,
+              autoAttendanceEnabled: true,
+              scheduledTime: "00:00",
+              notifyEmail: "bikra@example.com",
+              defaultNonCodingActivity: "Perencanaan desain UI/UX affiliator",
+            },
+          },
+        ])
+      )
+      .mockReturnValueOnce(makeSelectChain([]))
+      .mockReturnValueOnce(makeSelectChain([]))
+      .mockReturnValueOnce(
+        makeSelectChain([
+          {
+            activityLog: "Merancang halaman affiliator.",
+            lessonLearned: "Memahami layout responsif.",
+            obstacles: "Tidak ada kendala berarti.",
+          },
+        ])
+      );
+
+    fetchCommitsMock.mockResolvedValue({
+      commits: [],
+      recentCommits: [],
+      filteredCount: 0,
+      error: "GitLab API responded with 404",
+    });
+
+    generateReportMock.mockResolvedValue({
+      report: {
+        uraian_kegiatan: "Kegiatan fallback panjang",
+        pembelajaran: "Pembelajaran fallback panjang",
+        kendala: "Kendala fallback panjang",
+      },
+    });
+
+    submitMonevMock.mockResolvedValue({
+      success: true,
+      data: { id: 8812, approval_status: "PENDING" },
+      newAccessToken: "new-tok",
+      newRefreshToken: "new-ref",
+    });
+    updateWhereMock.mockResolvedValue(undefined);
+    insertValuesMock.mockResolvedValue(undefined);
+    sendSuccessEmailMock.mockResolvedValue({ success: true });
+
+    const req = new Request("http://localhost:3020/api/cron/attendance", {
+      method: "POST",
+      headers: { Authorization: "Bearer super-secret-cron" },
+    });
+
+    const res = await action({ request: req, params: {}, context: {} } as never);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+
+    expect(body.results[0]).toMatchObject({
+      status: "SUCCESS",
+      monevAttendanceId: "8812",
+      message: "Sukses via fallback lanjutan aktivitas.",
+    });
+    expect(generateReportMock).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({
+        isFallbackReview: true,
+        enforceLengthRange: true,
+        additionalActivity: "Perencanaan desain UI/UX affiliator",
+      })
+    );
+    expect(updateWhereMock).toHaveBeenCalledTimes(1);
+    expect(sendSuccessEmailMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        isFallbackReview: true,
+        fallbackReason: "activity_continuation",
+      })
+    );
+  });
+
+  it("returns ALREADY_SUBMITTED and triggers sendCronTestEmail when testEmail is true", async () => {
+    selectMock
+      .mockReturnValueOnce(
+        makeSelectChain([
+          {
+            user: {
+              id: "u-1",
+              email: "bikra@example.com",
+              name: "Bikra",
+              monevAccessToken: "tok-1",
+              monevRefreshToken: "ref-1",
+            },
+            config: {
+              userId: "u-1",
+              autoAttendanceEnabled: true,
+              scheduledTime: "12:00",
+              notifyEmail: "bikra@example.com",
+            },
+          },
+        ])
+      )
+      .mockReturnValueOnce(
+        makeSelectChain([{ monevAttendanceId: "18502225" }])
+      );
+
+    sendCronTestEmailMock.mockResolvedValue({
+      success: true,
+      id: "resend-id-123",
+    });
+
+    const req = new Request("http://localhost:3020/api/cron/attendance", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer super-secret-cron",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ testEmail: true }),
+    });
+
+    const res = await action({ request: req, params: {}, context: {} } as never);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+
+    expect(body.results[0]).toMatchObject({
+      status: "ALREADY_SUBMITTED",
+      monevAttendanceId: "18502225",
+      emailTest: {
+        sent: true,
+        id: "resend-id-123",
+        to: "bikra@example.com",
+      },
+    });
+    expect(sendCronTestEmailMock).toHaveBeenCalledTimes(1);
   });
 });

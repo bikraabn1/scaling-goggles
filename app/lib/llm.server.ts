@@ -9,11 +9,61 @@ export interface GenerateReportResult {
   error?: string;
 }
 
+function clampField(
+  raw: string,
+  baseFallback: string,
+  padSentence: string
+): string {
+  let text = raw.replace(/\s+/g, " ").trim();
+  if (!text) {
+    text = baseFallback;
+  }
+
+  while (text.length < 150) {
+    if (!/[.!?]$/.test(text)) {
+      text += ".";
+    }
+    text += ` ${padSentence}`;
+  }
+
+  if (text.length > 200) {
+    const sliced = text.slice(0, 199);
+    const lastSpace = sliced.lastIndexOf(" ");
+    const candidate =
+      lastSpace >= 152 ? sliced.slice(0, lastSpace) : sliced;
+    text = `${candidate.replace(/[,;:\s]+$/, "")}.`;
+  }
+
+  return text;
+}
+
+export function normalizeReportForMonev(report: DailyReport): DailyReport {
+  return {
+    uraian_kegiatan: clampField(
+      report.uraian_kegiatan,
+      "Melanjutkan pengerjaan fitur aplikasi, peninjauan kode program, dan verifikasi alur kerja sistem secara menyeluruh bersama tim.",
+      "Seluruh progres diselaraskan dengan kebutuhan sistem serta didokumentasikan secara rapi."
+    ),
+    pembelajaran: clampField(
+      report.pembelajaran,
+      "Memperdalam pemahaman mengenai arsitektur aplikasi, alur integrasi antarmuka dengan layanan backend, dan praktik pengujian kode yang terstruktur.",
+      "Hal ini membantu meningkatkan kualitas analisis serta konsistensi implementasi teknis harian."
+    ),
+    kendala: clampField(
+      report.kendala,
+      "Tidak ada kendala teknis yang berarti dalam pengerjaan tugas hari ini karena koordinasi dan proses implementasi berjalan sesuai rencana.",
+      "Seluruh kebutuhan pengembangan dan pengecekan dapat diselesaikan dengan baik dan tepat waktu."
+    ),
+  };
+}
+
 export async function generateDailyReportFromCommits(
   commitMessages: string[],
   options?: {
     additionalActivity?: string | null;
     isFallbackReview?: boolean;
+    previousReport?: DailyReport | null;
+    enforceLengthRange?: boolean;
   }
 ): Promise<GenerateReportResult> {
   const apiKey = process.env.LLM_API_KEY;
@@ -60,8 +110,12 @@ Panduan Konten:
     ? "\n\nCATATAN KHUSUS MODE FALLBACK: Hari ini tidak ada commit baru langsung. Fokuskan uraian kegiatan pada: code review, verifikasi integrasi sistem, bug hunting, dan quality assurance (QA testing) terhadap 5 commit terakhir tersebut."
     : "";
 
+  const previousReportText = options?.previousReport
+    ? `\n\nRiwayat Laporan Hari Kerja Sebelumnya (gunakan sebagai konteks kelanjutan progres hari ini):\n- Uraian sebelumnya: ${options.previousReport.uraian_kegiatan}\n- Pembelajaran sebelumnya: ${options.previousReport.pembelajaran}`
+    : "";
+
   const userPrompt = `Berikut adalah data aktivitas kerja hari ini:
-${commitListText}${additionalText}${reviewNotice}
+${commitListText}${additionalText}${previousReportText}${reviewNotice}
 
 Tolong generate laporan harian dalam format JSON sesuai aturan ketat panjang 150-200 karakter per bagian.`;
 
@@ -143,12 +197,15 @@ Tolong generate laporan harian dalam format JSON sesuai aturan ketat panjang 150
 
     // Parse JSON safely
     const parsed = JSON.parse(content);
+    const rawReport: DailyReport = {
+      uraian_kegiatan: (parsed.uraian_kegiatan || "").trim(),
+      pembelajaran: (parsed.pembelajaran || "").trim(),
+      kendala: (parsed.kendala || "").trim(),
+    };
     return {
-      report: {
-        uraian_kegiatan: (parsed.uraian_kegiatan || "").trim(),
-        pembelajaran: (parsed.pembelajaran || "").trim(),
-        kendala: (parsed.kendala || "").trim(),
-      },
+      report: options?.enforceLengthRange
+        ? normalizeReportForMonev(rawReport)
+        : rawReport,
     };
   } catch (err: any) {
     return {

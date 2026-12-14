@@ -102,4 +102,26 @@ describe("email.server", () => {
 
     expect(res).toEqual({ success: false, error: "Domain not verified" });
   });
+
+  it("sends diagnostic cron test email using runtime RESEND_API_KEY", async () => {
+    process.env.RESEND_API_KEY = "re_test_runtime_key";
+    process.env.RESEND_FROM_EMAIL = "LogiaHub <onboarding@resend.dev>";
+    sendMock.mockResolvedValue({ data: { id: "em-test-99" }, error: null });
+
+    const { sendCronTestEmail } = await import("~/lib/email.server");
+    const res = await sendCronTestEmail({
+      to: "user@example.com",
+      userName: "Bikra",
+      dateStr: "2026-12-14",
+      statusSummary: "Presensi hari ini sudah tercatat.",
+      monevId: "18502225",
+    });
+
+    expect(res).toEqual({ success: true, id: "em-test-99" });
+    expect(sendMock.mock.calls[0][0]).toMatchObject({
+      from: "LogiaHub <onboarding@resend.dev>",
+      to: "user@example.com",
+      subject: "[LogiaHub] Tes Koneksi Auto-Absen & Email - 2026-12-14",
+    });
+  });
 });
