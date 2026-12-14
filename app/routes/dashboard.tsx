@@ -1,10 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Form, useNavigation } from "react-router";
 import { requireUserSession, sessionStorage } from "~/lib/auth.server";
 import {
   fetchTodayGitLabCommits,
   invalidateGitLabCommitsCache,
 } from "~/lib/gitlab.server";
+import {
+  fetchGitLabCommitsDirect,
+  type GitLabCommit,
+} from "~/lib/gitlab-shared";
 import {
   generateDailyReportFromCommits,
   type DailyReport,
@@ -300,6 +304,23 @@ export async function action({ request }: Route.ActionArgs) {
         };
       }
 
+      let fallbackClientTitles: string[] = [];
+      const rawClientTitles = formData.get("clientCommitTitles")?.toString();
+      if (rawClientTitles) {
+        try {
+          const parsed = JSON.parse(rawClientTitles);
+          if (Array.isArray(parsed)) {
+            fallbackClientTitles = parsed
+              .filter((item): item is string => typeof item === "string")
+              .map((item) => item.trim().slice(0, 300))
+              .filter(Boolean)
+              .slice(0, 50);
+          }
+        } catch {
+          // Ignore malformed clientCommitTitles
+        }
+      }
+
       invalidateGitLabCommitsCache();
       const gitlabData = await fetchTodayGitLabCommits({
         baseUrl: userConfig?.gitlabBaseUrl,
@@ -308,21 +329,32 @@ export async function action({ request }: Route.ActionArgs) {
         authorName: userConfig?.gitlabAuthorName,
       });
 
+      let messages: string[] = [];
       if (gitlabData.error) {
         logServerError("DashboardAction:generate:GitLab", gitlabData.error);
-        return {
-          error:
-            "Tidak dapat mengambil commit dari GitLab. Periksa pengaturan repository Anda.",
-        };
+        if (fallbackClientTitles.length > 0) {
+          messages = fallbackClientTitles;
+        } else {
+          return {
+            error:
+              "Tidak dapat mengambil commit dari GitLab. Periksa pengaturan repository atau koneksi VPN kantor Anda.",
+          };
+        }
+      } else {
+        const targetCommits =
+          source === "recent" ||
+          (gitlabData.commits.length === 0 &&
+            gitlabData.recentCommits.length > 0)
+            ? gitlabData.recentCommits
+            : gitlabData.commits;
+
+        messages =
+          targetCommits.length > 0
+            ? targetCommits.map((c) => c.title)
+            : fallbackClientTitles;
       }
 
-      const targetCommits =
-        source === "recent" ||
-        (gitlabData.commits.length === 0 && gitlabData.recentCommits.length > 0)
-          ? gitlabData.recentCommits
-          : gitlabData.commits;
-
-      if (targetCommits.length === 0) {
+      if (messages.length === 0) {
         return {
           error:
             "Tidak ada commit yang ditemukan. Pastikan sudah ada commit di repository.",
@@ -332,7 +364,6 @@ export async function action({ request }: Route.ActionArgs) {
       const nonCodingActivity =
         formData.get("nonCodingActivity")?.toString().trim() || null;
 
-      const messages = targetCommits.map((c) => c.title);
       const result = await generateDailyReportFromCommits(messages, {
         additionalActivity: nonCodingActivity,
       });
@@ -483,6 +514,80 @@ export default function DashboardPage({
   const [panel, setPanel] = useState<PanelMode>(
     loaderData.needsSetup ? "settings" : "none"
   );
+  const [clientGitlab, setClientGitlab] = useState<{
+    status: "idle" | "loading" | "ok" | "failed";
+    commits: GitLabCommit[];
+    recentCommits: GitLabCommit[];
+    filteredCount: number;
+  }>({
+    status: "idle",
+    commits: [],
+    recentCommits: [],
+    filteredCount: 0,
+  });
+
+  useEffect(() => {
+    const projectId = loaderData.userConfig?.gitlabProjectId;
+    const token = loaderData.userConfig?.gitlabToken;
+    if (
+      loaderData.needsSetup ||
+      !loaderData.gitlabError ||
+      !projectId ||
+      !token
+    ) {
+      setClientGitlab({
+        status: "idle",
+        commits: [],
+        recentCommits: [],
+        filteredCount: 0,
+      });
+      return;
+    }
+
+    let cancelled = false;
+    setClientGitlab((prev) => ({ ...prev, status: "loading" }));
+
+    fetchGitLabCommitsDirect({
+      baseUrl:
+        loaderData.userConfig?.gitlabBaseUrl ||
+        loaderData.defaultConfig.gitlabBaseUrl ||
+        "https://gitlab.com",
+      projectId,
+      token,
+      authorName: loaderData.userConfig?.gitlabAuthorName,
+      timeoutMs: 8000,
+    }).then((res) => {
+      if (cancelled) return;
+      if (!res.error) {
+        setClientGitlab({
+          status: "ok",
+          commits: res.commits,
+          recentCommits: res.recentCommits,
+          filteredCount: res.filteredCount,
+        });
+        setSelectedSource(res.commits.length > 0 ? "today" : "recent");
+      } else {
+        setClientGitlab({
+          status: "failed",
+          commits: [],
+          recentCommits: [],
+          filteredCount: 0,
+        });
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    loaderData.needsSetup,
+    loaderData.gitlabError,
+    loaderData.userConfig?.gitlabBaseUrl,
+    loaderData.userConfig?.gitlabProjectId,
+    loaderData.userConfig?.gitlabToken,
+    loaderData.userConfig?.gitlabAuthorName,
+    loaderData.defaultConfig.gitlabBaseUrl,
+  ]);
 
   const data = actionData as any;
   const report: DailyReport | undefined =
@@ -494,10 +599,20 @@ export default function DashboardPage({
           kendala: loaderData.todayAttendance.obstacles,
         }
       : undefined);
-  const activeCount =
-    selectedSource === "today"
-      ? loaderData.commits.length
-      : loaderData.recentCommits.length;
+
+  const effectiveCommits =
+    clientGitlab.status === "ok" ? clientGitlab.commits : loaderData.commits;
+  const effectiveRecentCommits =
+    clientGitlab.status === "ok"
+      ? clientGitlab.recentCommits
+      : loaderData.recentCommits;
+  const effectiveFilteredCount =
+    clientGitlab.status === "ok"
+      ? clientGitlab.filteredCount
+      : loaderData.filteredCount;
+  const activeCommits =
+    selectedSource === "today" ? effectiveCommits : effectiveRecentCommits;
+  const activeCount = activeCommits.length;
 
   const botEnabled = loaderData.userConfig?.autoAttendanceEnabled ?? false;
   const botTime = loaderData.userConfig?.scheduledTime || "16:00";
@@ -613,15 +728,19 @@ export default function DashboardPage({
           </Alert>
         )}
 
-        {loaderData.gitlabError && (
+        {loaderData.gitlabError && clientGitlab.status === "failed" && (
           <Alert>
             <AlertTriangle
               className="size-4"
               style={{ color: "var(--lh-warn)" }}
               aria-hidden="true"
             />
-            <AlertTitle>Konfigurasi GitLab belum lengkap</AlertTitle>
-            <AlertDescription>{loaderData.gitlabError}</AlertDescription>
+            <AlertTitle>Koneksi GitLab belum terjangkau</AlertTitle>
+            <AlertDescription>
+              Tidak dapat memuat commit dari GitLab. Jika memakai GitLab internal
+              kantor, pastikan perangkat terhubung ke Wi-Fi kantor atau VPN dan
+              alamat HTTPS GitLab dapat dibuka di browser ini.
+            </AlertDescription>
           </Alert>
         )}
 
@@ -695,9 +814,9 @@ export default function DashboardPage({
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-start">
           <aside className="space-y-5 lg:col-span-4">
             <CommitList
-              commits={loaderData.commits}
-              recentCommits={loaderData.recentCommits}
-              filteredCount={loaderData.filteredCount}
+              commits={effectiveCommits}
+              recentCommits={effectiveRecentCommits}
+              filteredCount={effectiveFilteredCount}
               selectedSource={selectedSource}
               onSelectSource={setSelectedSource}
             />
@@ -705,6 +824,11 @@ export default function DashboardPage({
             <Form method="post" className="space-y-3">
               <input type="hidden" name="intent" value="generate" />
               <input type="hidden" name="source" value={selectedSource} />
+              <input
+                type="hidden"
+                name="clientCommitTitles"
+                value={JSON.stringify(activeCommits.map((c) => c.title))}
+              />
 
               <div className="space-y-1.5">
                 <Label

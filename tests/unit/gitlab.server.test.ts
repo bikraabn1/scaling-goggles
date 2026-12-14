@@ -114,6 +114,71 @@ describe("gitlab.server", () => {
     });
   });
 
+  it("sorts out-of-order commits newest-first and passes author query parameter", async () => {
+    const octoberCommit: GitLabCommit = {
+      id: "oct",
+      short_id: "oct",
+      title: "feat: old october commit",
+      message: "feat: old october commit",
+      author_name: "bikraabn1",
+      author_email: "bikra@example.com",
+      authored_date: "2026-10-29T08:00:00+07:00",
+      web_url: "https://gitlab.example.com/c/oct",
+    };
+    const decemberOlderCommit: GitLabCommit = {
+      id: "dec-old",
+      short_id: "dec-old",
+      title: "fix: earlier december commit",
+      message: "fix: earlier december commit",
+      author_name: "bikraabn1",
+      author_email: "bikra@example.com",
+      authored_date: "2026-12-03T10:00:00+07:00",
+      web_url: "https://gitlab.example.com/c/dec-old",
+    };
+    const decemberNewestCommit: GitLabCommit = {
+      id: "dec-new",
+      short_id: "dec-new",
+      title: "feat: newest december commit",
+      message: "feat: newest december commit",
+      author_name: "bikraabn1",
+      author_email: "bikra@example.com",
+      authored_date: "2026-12-04T15:30:00+07:00",
+      web_url: "https://gitlab.example.com/c/dec-new",
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify([
+          octoberCommit,
+          decemberOlderCommit,
+          decemberNewestCommit,
+        ]),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await fetchTodayGitLabCommits({
+      baseUrl: "https://gitlab.example.com",
+      projectId: "80",
+      token: "glpat-test",
+      authorName: "bikraabn1",
+    });
+
+    expect(res.error).toBeUndefined();
+    const calledUrl = new URL(fetchMock.mock.calls[0][0] as string);
+    expect(calledUrl.searchParams.get("author")).toBe("bikraabn1");
+    expect(calledUrl.searchParams.get("per_page")).toBe("100");
+    expect(res.recentCommits.map((c) => c.id)).toEqual([
+      "dec-new",
+      "dec-old",
+      "oct",
+    ]);
+  });
+
   it("returns formatted error when GitLab API responds with non-200", async () => {
     vi.stubGlobal(
       "fetch",

@@ -12,10 +12,10 @@ interface CommitListProps {
 function formatCommitDate(dateStr: string) {
   const d = new Date(dateStr);
   const now = new Date();
-  const isToday =
-    d.getUTCDate() === now.getUTCDate() &&
-    d.getUTCMonth() === now.getUTCMonth() &&
-    d.getUTCFullYear() === now.getUTCFullYear();
+  const wibDayFmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+  });
+  const isToday = wibDayFmt.format(d) === wibDayFmt.format(now);
 
   const timeStr = d.toLocaleTimeString("id-ID", {
     hour: "2-digit",
