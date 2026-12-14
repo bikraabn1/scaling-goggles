@@ -10,7 +10,8 @@ import {
   type DailyReport,
 } from "~/lib/llm.server";
 import { submitToMonevMagangHub } from "~/lib/monev.server";
-import { db } from "~/db/index.server";
+import { db, withDbRetry } from "~/db/index.server";
+import { logServerError } from "~/lib/error.server";
 import {
   attendanceLogs,
   users,
@@ -78,25 +79,27 @@ export async function loader({ request }: Route.LoaderArgs) {
     recentAttendances = cachedDb.recentAttendances;
   } else {
     const [configResult, logsResult] = await Promise.all([
-      db
-        .select()
-        .from(userConfigs)
-        .where(eq(userConfigs.userId, user.userId))
-        .limit(1)
-        .catch((err) => {
-          console.error("Gagal membaca userConfig dari Supabase:", err);
-          return null;
-        }),
-      db
-        .select()
-        .from(attendanceLogs)
-        .where(eq(attendanceLogs.userId, user.userId))
-        .orderBy(desc(attendanceLogs.submittedAt))
-        .limit(10)
-        .catch((dbErr) => {
-          console.error("Gagal membaca riwayat presensi dari Supabase:", dbErr);
-          return null;
-        }),
+      withDbRetry("DashboardLoader:userConfigs", () =>
+        db
+          .select()
+          .from(userConfigs)
+          .where(eq(userConfigs.userId, user.userId))
+          .limit(1)
+      ).catch((err) => {
+        logServerError("DashboardLoader:userConfigs", err);
+        return null;
+      }),
+      withDbRetry("DashboardLoader:attendanceLogs", () =>
+        db
+          .select()
+          .from(attendanceLogs)
+          .where(eq(attendanceLogs.userId, user.userId))
+          .orderBy(desc(attendanceLogs.submittedAt))
+          .limit(10)
+      ).catch((dbErr) => {
+        logServerError("DashboardLoader:attendanceLogs", dbErr);
+        return null;
+      }),
     ]);
 
     if (configResult && configResult.length > 0) {
@@ -134,6 +137,13 @@ export async function loader({ request }: Route.LoaderArgs) {
     officeLongitude: process.env.MONEV_LONGITUDE,
   };
 
+  let safeGitlabError: string | undefined;
+  if (!needsSetup && gitlabData.error) {
+    logServerError("DashboardLoader:GitLab", gitlabData.error);
+    safeGitlabError =
+      "Tidak dapat memuat commit dari GitLab. Periksa kembali koneksi dan pengaturan repository Anda.";
+  }
+
   return {
     user,
     userConfig,
@@ -146,267 +156,313 @@ export async function loader({ request }: Route.LoaderArgs) {
     commits: gitlabData.commits,
     recentCommits: gitlabData.recentCommits,
     filteredCount: gitlabData.filteredCount,
-    gitlabError: needsSetup ? undefined : gitlabData.error,
+    gitlabError: safeGitlabError,
   };
 }
 
 export async function action({ request }: Route.ActionArgs) {
-  const { session, user } = await requireUserSession(request);
+  try {
+    const { session, user } = await requireUserSession(request);
 
-  const formData = await request.formData();
-  const intent = formData.get("intent");
-  const source = formData.get("source")?.toString();
+    const formData = await request.formData();
+    const intent = formData.get("intent");
+    const source = formData.get("source")?.toString();
 
-  const getUserConfig = async () => {
-    try {
-      const configs = await db
-        .select()
-        .from(userConfigs)
-        .where(eq(userConfigs.userId, user.userId))
-        .limit(1);
-      return configs[0] || null;
-    } catch {
-      return null;
-    }
-  };
-
-  if (intent === "save_config") {
-    const gitlabBaseUrl = formData.get("gitlabBaseUrl")?.toString().trim() || null;
-    const gitlabProjectId = formData.get("gitlabProjectId")?.toString().trim() || null;
-    const gitlabAuthorName = formData.get("gitlabAuthorName")?.toString().trim() || null;
-    const gitlabTokenRaw = formData.get("gitlabToken")?.toString().trim();
-    const gitlabToken =
-      gitlabTokenRaw !== undefined && gitlabTokenRaw !== ""
-        ? gitlabTokenRaw
-        : null;
-    const officeLatitude = parseFloat(
-      formData.get("officeLatitude")?.toString() || ""
-    );
-    const officeLongitude = parseFloat(
-      formData.get("officeLongitude")?.toString() || ""
-    );
-    const autoAttendanceEnabled =
-      formData.get("autoAttendanceEnabled") === "true" ||
-      formData.get("autoAttendanceEnabled") === "on";
-    const scheduledTime =
-      formData.get("scheduledTime")?.toString().trim() || "16:00";
-    const notifyEmail = formData.get("notifyEmail")?.toString().trim() || null;
-    const defaultNonCodingActivity =
-      formData.get("defaultNonCodingActivity")?.toString().trim() || null;
-
-    try {
-      await db
-        .insert(users)
-        .values({
-          id: user.userId,
-          email: notifyEmail || "user@kemnaker.go.id",
-          name: user.name || "Peserta Magang",
-          monevAccessToken: user.monevAccessToken || null,
-          monevRefreshToken: user.monevRefreshToken || null,
-        })
-        .onConflictDoUpdate({
-          target: users.id,
-          set: {
-            name: user.name || "Peserta Magang",
-            ...(user.monevAccessToken
-              ? { monevAccessToken: user.monevAccessToken }
-              : {}),
-            ...(user.monevRefreshToken
-              ? { monevRefreshToken: user.monevRefreshToken }
-              : {}),
-            updatedAt: new Date(),
-          },
-        });
-
-      const updateSet: Record<string, any> = {
-        gitlabBaseUrl,
-        gitlabProjectId,
-        gitlabAuthorName,
-        officeLatitude: !isNaN(officeLatitude) ? officeLatitude : null,
-        officeLongitude: !isNaN(officeLongitude) ? officeLongitude : null,
-        autoAttendanceEnabled,
-        scheduledTime,
-        notifyEmail,
-        defaultNonCodingActivity,
-        updatedAt: new Date(),
-      };
-
-      if (gitlabToken) {
-        updateSet.gitlabToken = gitlabToken;
+    const getUserConfig = async () => {
+      try {
+        const configs = await withDbRetry("DashboardAction:getUserConfig", () =>
+          db
+            .select()
+            .from(userConfigs)
+            .where(eq(userConfigs.userId, user.userId))
+            .limit(1)
+        );
+        return configs[0] || null;
+      } catch (err) {
+        logServerError("DashboardAction:getUserConfig", err);
+        return null;
       }
+    };
 
-      await db
-        .insert(userConfigs)
-        .values({
-          userId: user.userId,
-          gitlabBaseUrl,
-          gitlabProjectId,
-          gitlabToken: gitlabToken || null,
-          gitlabAuthorName,
-          officeLatitude: !isNaN(officeLatitude) ? officeLatitude : null,
-          officeLongitude: !isNaN(officeLongitude) ? officeLongitude : null,
-          autoAttendanceEnabled,
-          scheduledTime,
-          notifyEmail,
-          defaultNonCodingActivity,
-          updatedAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: userConfigs.userId,
-          set: updateSet,
-        });
-      dashboardDbCache.delete(user.userId);
-      invalidateGitLabCommitsCache();
-      return { configSuccess: "Pengaturan berhasil diperbarui." };
-    } catch (err: any) {
-      return { configError: `Gagal menyimpan pengaturan: ${err.message}` };
-    }
-  }
+    if (intent === "save_config") {
+      const gitlabBaseUrl =
+        formData.get("gitlabBaseUrl")?.toString().trim() || null;
+      const gitlabProjectId =
+        formData.get("gitlabProjectId")?.toString().trim() || null;
+      const gitlabAuthorName =
+        formData.get("gitlabAuthorName")?.toString().trim() || null;
+      const gitlabTokenRaw = formData.get("gitlabToken")?.toString().trim();
+      const gitlabToken =
+        gitlabTokenRaw !== undefined && gitlabTokenRaw !== ""
+          ? gitlabTokenRaw
+          : null;
+      const officeLatitude = parseFloat(
+        formData.get("officeLatitude")?.toString() || ""
+      );
+      const officeLongitude = parseFloat(
+        formData.get("officeLongitude")?.toString() || ""
+      );
+      const autoAttendanceEnabled =
+        formData.get("autoAttendanceEnabled") === "true" ||
+        formData.get("autoAttendanceEnabled") === "on";
+      const scheduledTime =
+        formData.get("scheduledTime")?.toString().trim() || "16:00";
+      const notifyEmail =
+        formData.get("notifyEmail")?.toString().trim() || null;
+      const defaultNonCodingActivity =
+        formData.get("defaultNonCodingActivity")?.toString().trim() || null;
 
-  if (intent === "generate") {
-    const userConfig = await getUserConfig();
-
-    if (!userConfig?.gitlabProjectId || !userConfig?.gitlabToken) {
-      return {
-        error:
-          "Konfigurasi GitLab Anda belum lengkap. Silakan isi Project ID dan Personal Access Token di menu Pengaturan.",
-      };
-    }
-
-    invalidateGitLabCommitsCache();
-    const gitlabData = await fetchTodayGitLabCommits({
-      baseUrl: userConfig?.gitlabBaseUrl,
-      projectId: userConfig?.gitlabProjectId,
-      token: userConfig?.gitlabToken,
-      authorName: userConfig?.gitlabAuthorName,
-    });
-
-    if (gitlabData.error) {
-      return { error: `Gagal ambil commit: ${gitlabData.error}` };
-    }
-
-    const targetCommits =
-      source === "recent" ||
-      (gitlabData.commits.length === 0 && gitlabData.recentCommits.length > 0)
-        ? gitlabData.recentCommits
-        : gitlabData.commits;
-
-    if (targetCommits.length === 0) {
-      return {
-        error:
-          "Tidak ada commit yang ditemukan. Pastikan sudah ada commit di repository.",
-      };
-    }
-
-    const nonCodingActivity =
-      formData.get("nonCodingActivity")?.toString().trim() || null;
-
-    const messages = targetCommits.map((c) => c.title);
-    const result = await generateDailyReportFromCommits(messages, {
-      additionalActivity: nonCodingActivity,
-    });
-
-    if (result.error) {
-      return { error: result.error };
-    }
-
-    return { report: result.report };
-  }
-
-  if (intent === "submit_monev") {
-    const activity_log = formData.get("activity_log")?.toString() || "";
-    const lesson_learned = formData.get("lesson_learned")?.toString() || "";
-    const obstacles = formData.get("obstacles")?.toString() || "";
-    const customToken = formData.get("customToken")?.toString() || "";
-
-    const activeToken = customToken.trim() || user.monevAccessToken;
-    const refreshToken = user.monevRefreshToken;
-
-    const userConfig = await getUserConfig();
-
-    const submission = await submitToMonevMagangHub({
-      activity_log,
-      lesson_learned,
-      obstacles,
-      accessToken: activeToken,
-      refreshToken,
-      latitude: userConfig?.officeLatitude,
-      longitude: userConfig?.officeLongitude,
-    });
-
-    let headers: HeadersInit | undefined;
-    if (submission.newAccessToken) {
-      session.set("monev_access_token", submission.newAccessToken);
-      if (submission.newRefreshToken) {
-        session.set("monev_refresh_token", submission.newRefreshToken);
-        try {
+      try {
+        await withDbRetry("DashboardAction:save_config", async () => {
           await db
-            .update(users)
-            .set({
-              monevRefreshToken: submission.newRefreshToken,
+            .insert(users)
+            .values({
+              id: user.userId,
+              email: notifyEmail || "user@kemnaker.go.id",
+              name: user.name || "Peserta Magang",
+              monevAccessToken: user.monevAccessToken || null,
+              monevRefreshToken: user.monevRefreshToken || null,
+            })
+            .onConflictDoUpdate({
+              target: users.id,
+              set: {
+                name: user.name || "Peserta Magang",
+                ...(user.monevAccessToken
+                  ? { monevAccessToken: user.monevAccessToken }
+                  : {}),
+                ...(user.monevRefreshToken
+                  ? { monevRefreshToken: user.monevRefreshToken }
+                  : {}),
+                updatedAt: new Date(),
+              },
+            });
+
+          const updateSet: Record<string, any> = {
+            gitlabBaseUrl,
+            gitlabProjectId,
+            gitlabAuthorName,
+            officeLatitude: !isNaN(officeLatitude) ? officeLatitude : null,
+            officeLongitude: !isNaN(officeLongitude) ? officeLongitude : null,
+            autoAttendanceEnabled,
+            scheduledTime,
+            notifyEmail,
+            defaultNonCodingActivity,
+            updatedAt: new Date(),
+          };
+
+          if (gitlabToken) {
+            updateSet.gitlabToken = gitlabToken;
+          }
+
+          await db
+            .insert(userConfigs)
+            .values({
+              userId: user.userId,
+              gitlabBaseUrl,
+              gitlabProjectId,
+              gitlabToken: gitlabToken || null,
+              gitlabAuthorName,
+              officeLatitude: !isNaN(officeLatitude) ? officeLatitude : null,
+              officeLongitude: !isNaN(officeLongitude)
+                ? officeLongitude
+                : null,
+              autoAttendanceEnabled,
+              scheduledTime,
+              notifyEmail,
+              defaultNonCodingActivity,
               updatedAt: new Date(),
             })
-            .where(eq(users.id, user.userId));
-        } catch (dbErr) {
-          console.error("Gagal update refresh token ke Supabase:", dbErr);
-        }
+            .onConflictDoUpdate({
+              target: userConfigs.userId,
+              set: updateSet,
+            });
+        });
+
+        dashboardDbCache.delete(user.userId);
+        invalidateGitLabCommitsCache();
+        return { configSuccess: "Pengaturan berhasil diperbarui." };
+      } catch (err) {
+        logServerError("DashboardAction:save_config", err);
+        return {
+          configError:
+            "Pengaturan belum dapat disimpan saat ini. Silakan coba lagi beberapa saat.",
+        };
       }
-      headers = {
-        "Set-Cookie": await sessionStorage.commitSession(session),
-      };
     }
 
-    if (!submission.success) {
+    if (intent === "generate") {
+      const userConfig = await getUserConfig();
+
+      if (!userConfig?.gitlabProjectId || !userConfig?.gitlabToken) {
+        return {
+          error:
+            "Konfigurasi GitLab Anda belum lengkap. Silakan isi Project ID dan Personal Access Token di menu Pengaturan.",
+        };
+      }
+
+      invalidateGitLabCommitsCache();
+      const gitlabData = await fetchTodayGitLabCommits({
+        baseUrl: userConfig?.gitlabBaseUrl,
+        projectId: userConfig?.gitlabProjectId,
+        token: userConfig?.gitlabToken,
+        authorName: userConfig?.gitlabAuthorName,
+      });
+
+      if (gitlabData.error) {
+        logServerError("DashboardAction:generate:GitLab", gitlabData.error);
+        return {
+          error:
+            "Tidak dapat mengambil commit dari GitLab. Periksa pengaturan repository Anda.",
+        };
+      }
+
+      const targetCommits =
+        source === "recent" ||
+        (gitlabData.commits.length === 0 && gitlabData.recentCommits.length > 0)
+          ? gitlabData.recentCommits
+          : gitlabData.commits;
+
+      if (targetCommits.length === 0) {
+        return {
+          error:
+            "Tidak ada commit yang ditemukan. Pastikan sudah ada commit di repository.",
+        };
+      }
+
+      const nonCodingActivity =
+        formData.get("nonCodingActivity")?.toString().trim() || null;
+
+      const messages = targetCommits.map((c) => c.title);
+      const result = await generateDailyReportFromCommits(messages, {
+        additionalActivity: nonCodingActivity,
+      });
+
+      if (result.error) {
+        logServerError("DashboardAction:generate:LLM", result.error);
+        return {
+          error:
+            "Gagal menyusun draf laporan otomatis saat ini. Silakan coba lagi.",
+        };
+      }
+
+      return { report: result.report };
+    }
+
+    if (intent === "submit_monev") {
+      const activity_log = formData.get("activity_log")?.toString() || "";
+      const lesson_learned = formData.get("lesson_learned")?.toString() || "";
+      const obstacles = formData.get("obstacles")?.toString() || "";
+      const customToken = formData.get("customToken")?.toString() || "";
+
+      const activeToken = customToken.trim() || user.monevAccessToken;
+      const refreshToken = user.monevRefreshToken;
+
+      const userConfig = await getUserConfig();
+
+      const submission = await submitToMonevMagangHub({
+        activity_log,
+        lesson_learned,
+        obstacles,
+        accessToken: activeToken,
+        refreshToken,
+        latitude: userConfig?.officeLatitude,
+        longitude: userConfig?.officeLongitude,
+      });
+
+      let headers: HeadersInit | undefined;
+      if (submission.newAccessToken) {
+        session.set("monev_access_token", submission.newAccessToken);
+        if (submission.newRefreshToken) {
+          session.set("monev_refresh_token", submission.newRefreshToken);
+          try {
+            await withDbRetry("DashboardAction:updateRefreshToken", () =>
+              db
+                .update(users)
+                .set({
+                  monevRefreshToken: submission.newRefreshToken,
+                  updatedAt: new Date(),
+                })
+                .where(eq(users.id, user.userId))
+            );
+          } catch (dbErr) {
+            logServerError("DashboardAction:updateRefreshToken", dbErr);
+          }
+        }
+        headers = {
+          "Set-Cookie": await sessionStorage.commitSession(session),
+        };
+      }
+
+      if (!submission.success) {
+        logServerError("DashboardAction:submit_monev", submission.error);
+        const safeMonevError =
+          submission.code === 401
+            ? "Sesi SIAPkerja Anda telah berakhir. Silakan keluar lalu masuk kembali."
+            : submission.code === 400 || submission.code === 422
+            ? "Laporan ditolak oleh portal MagangHub. Pastikan ketiga bagian berisi 150 sampai 200 huruf."
+            : "Presensi belum dapat dikirim ke portal MagangHub saat ini. Silakan coba lagi.";
+
+        const responseData = {
+          monevError: safeMonevError,
+          report: {
+            uraian_kegiatan: activity_log,
+            pembelajaran: lesson_learned,
+            kendala: obstacles,
+          },
+        };
+        return headers
+          ? new Response(JSON.stringify(responseData), { headers })
+          : responseData;
+      }
+
+      try {
+        const nowWib = new Date(Date.now() + 7 * 60 * 60 * 1000);
+        const wibDateStr = `${nowWib.getUTCFullYear()}-${String(
+          nowWib.getUTCMonth() + 1
+        ).padStart(2, "0")}-${String(nowWib.getUTCDate()).padStart(2, "0")}`;
+
+        await withDbRetry("DashboardAction:insertAttendanceLog", () =>
+          db.insert(attendanceLogs).values({
+            userId: user.userId,
+            date: submission.data?.date || wibDateStr,
+            activityLog: activity_log,
+            lessonLearned: lesson_learned,
+            obstacles: obstacles,
+            monevAttendanceId: String(submission.data?.id || ""),
+            approvalStatus: submission.data?.approval_status || "PENDING",
+          })
+        );
+        dashboardDbCache.delete(user.userId);
+      } catch (dbErr) {
+        logServerError("DashboardAction:insertAttendanceLog", dbErr);
+      }
+
       const responseData = {
-        monevError:
-          submission.error || "Gagal mengirimkan laporan ke Monev MagangHub.",
+        monevSuccess: true,
+        monevData: submission.data,
         report: {
           uraian_kegiatan: activity_log,
           pembelajaran: lesson_learned,
           kendala: obstacles,
         },
       };
+
       return headers
         ? new Response(JSON.stringify(responseData), { headers })
         : responseData;
     }
 
-    try {
-      const nowWib = new Date(Date.now() + 7 * 60 * 60 * 1000);
-      const wibDateStr = `${nowWib.getUTCFullYear()}-${String(
-        nowWib.getUTCMonth() + 1
-      ).padStart(2, "0")}-${String(nowWib.getUTCDate()).padStart(2, "0")}`;
-
-      await db.insert(attendanceLogs).values({
-        userId: user.userId,
-        date: submission.data?.date || wibDateStr,
-        activityLog: activity_log,
-        lessonLearned: lesson_learned,
-        obstacles: obstacles,
-        monevAttendanceId: String(submission.data?.id || ""),
-        approvalStatus: submission.data?.approval_status || "PENDING",
-      });
-      dashboardDbCache.delete(user.userId);
-    } catch (dbErr) {
-      console.error("Gagal mencatat log presensi ke Supabase:", dbErr);
+    return null;
+  } catch (unexpectedErr) {
+    if (unexpectedErr instanceof Response) {
+      throw unexpectedErr;
     }
-
-    const responseData = {
-      monevSuccess: true,
-      monevData: submission.data,
-      report: {
-        uraian_kegiatan: activity_log,
-        pembelajaran: lesson_learned,
-        kendala: obstacles,
-      },
+    logServerError("DashboardAction:unexpected", unexpectedErr);
+    return {
+      error:
+        "Terjadi gangguan saat memproses permintaan Anda. Silakan coba lagi.",
     };
-
-    return headers
-      ? new Response(JSON.stringify(responseData), { headers })
-      : responseData;
   }
-
-  return null;
 }
 
 export default function DashboardPage({

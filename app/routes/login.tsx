@@ -1,7 +1,8 @@
 import { Form, Link, useActionData, useNavigation } from "react-router";
 import { createUserSession, requireGuestSession } from "~/lib/auth.server";
 import { authenticateKemnakerMonev } from "~/lib/kemnaker-auth.server";
-import { db } from "~/db/index.server";
+import { db, withDbRetry } from "~/db/index.server";
+import { logServerError } from "~/lib/error.server";
 import { users } from "~/db/schema";
 import { Button } from "~/components/ui/button";
 import { Card } from "~/components/ui/card";
@@ -24,58 +25,79 @@ export async function loader({ request }: Route.LoaderArgs) {
 }
 
 export async function action({ request }: Route.ActionArgs) {
-  const formData = await request.formData();
-  const email = formData.get("email")?.toString() || "";
-  const password = formData.get("password")?.toString() || "";
-
-  if (!email || !password) {
-    return {
-      error: "Email dan password Kemnaker wajib diisi.",
-    };
-  }
-
-  const authResult = await authenticateKemnakerMonev({ email, password });
-
-  if (!authResult.success || !authResult.access_token) {
-    return {
-      error:
-        authResult.error ||
-        "Gagal masuk. Periksa email dan password akun Kemnaker Anda.",
-    };
-  }
-
   try {
-    if (authResult.user_id) {
-      await db
-        .insert(users)
-        .values({
-          id: authResult.user_id,
-          email,
-          name: authResult.name || "Peserta Magang",
-          monevAccessToken: authResult.access_token,
-          monevRefreshToken: authResult.refresh_token,
-        })
-        .onConflictDoUpdate({
-          target: users.id,
-          set: {
-            email,
-            name: authResult.name || "Peserta Magang",
-            monevAccessToken: authResult.access_token,
-            monevRefreshToken: authResult.refresh_token,
-            updatedAt: new Date(),
-          },
-        });
-    }
-  } catch (dbErr) {
-    console.error("Gagal menyimpan user ke Supabase:", dbErr);
-  }
+    const formData = await request.formData();
+    const email = formData.get("email")?.toString() || "";
+    const password = formData.get("password")?.toString() || "";
 
-  return createUserSession(request, {
-    userId: authResult.user_id || "",
-    name: authResult.name || "Peserta Magang",
-    accessToken: authResult.access_token,
-    refreshToken: authResult.refresh_token,
-  });
+    if (!email || !password) {
+      return {
+        error: "Email dan password Kemnaker wajib diisi.",
+      };
+    }
+
+    const authResult = await authenticateKemnakerMonev({ email, password });
+
+    if (!authResult.success || !authResult.access_token) {
+      logServerError("LoginAction:KemnakerAuth", authResult.error);
+      const raw = (authResult.error || "").toLowerCase();
+      const safeMessage =
+        raw.includes("salah") ||
+        raw.includes("401") ||
+        raw.includes("authenticated")
+          ? "Email atau password akun SIAPkerja tidak sesuai."
+          : raw.includes("403") ||
+            raw.includes("429") ||
+            raw.includes("cloudflare")
+          ? "Akses ke server Kemnaker sedang dibatasi sementara. Silakan tunggu beberapa saat."
+          : "Layanan autentikasi SIAPkerja sedang tidak dapat dijangkau. Silakan coba lagi.";
+
+      return { error: safeMessage };
+    }
+
+    try {
+      if (authResult.user_id) {
+        await withDbRetry("LoginAction:upsertUser", () =>
+          db
+            .insert(users)
+            .values({
+              id: authResult.user_id!,
+              email,
+              name: authResult.name || "Peserta Magang",
+              monevAccessToken: authResult.access_token,
+              monevRefreshToken: authResult.refresh_token,
+            })
+            .onConflictDoUpdate({
+              target: users.id,
+              set: {
+                email,
+                name: authResult.name || "Peserta Magang",
+                monevAccessToken: authResult.access_token,
+                monevRefreshToken: authResult.refresh_token,
+                updatedAt: new Date(),
+              },
+            })
+        );
+      }
+    } catch (dbErr) {
+      logServerError("LoginAction:upsertUser", dbErr);
+    }
+
+    return createUserSession(request, {
+      userId: authResult.user_id || "",
+      name: authResult.name || "Peserta Magang",
+      accessToken: authResult.access_token,
+      refreshToken: authResult.refresh_token,
+    });
+  } catch (unexpectedErr) {
+    if (unexpectedErr instanceof Response) {
+      throw unexpectedErr;
+    }
+    logServerError("LoginAction:unexpected", unexpectedErr);
+    return {
+      error: "Terjadi gangguan saat memproses login. Silakan coba lagi.",
+    };
+  }
 }
 
 export default function LoginPage() {

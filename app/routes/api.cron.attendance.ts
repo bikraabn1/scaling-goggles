@@ -1,5 +1,6 @@
 import type { Route } from "./+types/api.cron.attendance";
 import { db } from "~/db/index.server";
+import { logServerError } from "~/lib/error.server";
 import { users, userConfigs, attendanceLogs, attendanceRetryQueue } from "~/db/schema";
 import { eq, and } from "drizzle-orm";
 import { fetchTodayGitLabCommits } from "~/lib/gitlab.server";
@@ -324,8 +325,8 @@ export async function action({ request }: Route.ActionArgs) {
       processed: results.length,
       results,
     });
-  } catch (globalErr: any) {
-    console.error("[CronWebhook] Uncaught error:", globalErr);
-    return Response.json({ error: globalErr.message }, { status: 500 });
+  } catch (globalErr) {
+    logServerError("CronWebhook", globalErr);
+    return Response.json({ error: "Internal Server Error" }, { status: 500 });
   }
 }

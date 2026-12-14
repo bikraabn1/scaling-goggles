@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import {
   isRouteErrorResponse,
   Links,
@@ -8,6 +9,8 @@ import {
   ScrollRestoration,
 } from "react-router";
 import { Wordmark } from "~/components/wordmark";
+import { WovenRibbonPattern } from "~/components/woven-ribbon-pattern";
+import { Button } from "~/components/ui/button";
 import { Card } from "~/components/ui/card";
 
 import type { Route } from "./+types/root";
@@ -52,38 +55,46 @@ export default function App() {
 }
 
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
-  let message = "Terjadi Kesalahan";
-  let details = "Terjadi kesalahan yang tidak terduga pada aplikasi.";
-  let stack: string | undefined;
+  useEffect(() => {
+    console.error("[ErrorBoundary]", error);
+  }, [error]);
 
-  if (isRouteErrorResponse(error)) {
-    message = error.status === 404 ? "404" : `Error ${error.status}`;
-    details =
-      error.status === 404
-        ? "Halaman yang Anda cari tidak ditemukan."
-        : error.statusText || details;
-  } else if (import.meta.env.DEV && error && error instanceof Error) {
-    details = error.message;
-    stack = error.stack;
-  }
+  const isNotFound = isRouteErrorResponse(error) && error.status === 404;
+  const heading = isNotFound
+    ? "Halaman tidak ditemukan"
+    : "Terjadi gangguan sementara";
+  const description = isNotFound
+    ? "Halaman yang Anda tuju tidak tersedia atau telah dipindahkan."
+    : "Permintaan Anda belum dapat diproses saat ini. Silakan muat ulang halaman atau kembali ke halaman utama.";
 
   return (
-    <main className="min-h-dvh bg-background text-foreground flex items-center justify-center p-4">
-      <Card variant="craft" className="w-full max-w-md p-6 space-y-4">
+    <main className="lh-textured-surface flex min-h-dvh items-center justify-center p-4">
+      <WovenRibbonPattern variant="surface" />
+      <Card variant="craft" className="w-full max-w-md space-y-5 p-6 sm:p-8">
         <Wordmark />
-        <h1 className="text-[20px] font-medium tracking-[-0.02em]">{message}</h1>
-        <p className="text-[14px] text-muted-foreground leading-relaxed">{details}</p>
-        <Link
-          to="/"
-          className="inline-flex min-h-11 items-center text-[14px] text-foreground underline underline-offset-4 hover:text-muted-foreground transition-colors"
-        >
-          Kembali ke beranda
-        </Link>
-        {stack && (
-          <pre className="craft-squircle w-full rounded-[12px] bg-muted p-3 overflow-x-auto text-[12px]">
-            <code>{stack}</code>
-          </pre>
-        )}
+        <div className="space-y-2">
+          <h1 className="text-[22px] font-medium tracking-[-0.02em] text-foreground">
+            {heading}
+          </h1>
+          <p className="text-[14px] leading-relaxed text-muted-foreground">
+            {description}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3 pt-1">
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => window.location.reload()}
+          >
+            Muat ulang
+          </Button>
+          <Link
+            to="/"
+            className="inline-flex min-h-11 items-center px-2 text-[14px] text-foreground underline underline-offset-4 hover:text-muted-foreground transition-colors"
+          >
+            Kembali ke beranda
+          </Link>
+        </div>
       </Card>
     </main>
   );

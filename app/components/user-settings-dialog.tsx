@@ -41,14 +41,16 @@ export function UserSettingsPanel({
   );
   const [gettingLocation, setGettingLocation] = useState(false);
   const [locationSuccess, setLocationSuccess] = useState(false);
+  const [locationError, setLocationError] = useState<string | null>(null);
 
   const handleGetCurrentLocation = () => {
     if (!navigator.geolocation) {
-      alert("Browser tidak mendukung geolokasi.");
+      setLocationError("Browser tidak mendukung fitur geolokasi.");
       return;
     }
     setGettingLocation(true);
     setLocationSuccess(false);
+    setLocationError(null);
 
     navigator.geolocation.getCurrentPosition(
       (pos) => {
@@ -59,7 +61,8 @@ export function UserSettingsPanel({
         setTimeout(() => setLocationSuccess(false), 3000);
       },
       (err) => {
-        alert(`Gagal mengambil koordinat: ${err.message}`);
+        console.warn("[Geolocation]", err);
+        setLocationError("Izin lokasi ditolak atau sinyal GPS belum tersedia.");
         setGettingLocation(false);
       },
       { enableHighAccuracy: true, timeout: 10000 }
@@ -225,6 +228,12 @@ export function UserSettingsPanel({
               )}
             </Button>
           </div>
+
+          {locationError && (
+            <p className="text-[12px]" style={{ color: "var(--lh-danger)" }}>
+              {locationError}
+            </p>
+          )}
 
           <div className="grid grid-cols-1 gap-4 border-y border-border py-4 sm:grid-cols-2">
             <div className="space-y-1.5">
