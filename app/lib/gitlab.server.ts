@@ -1,7 +1,15 @@
 import dns from "node:dns";
 import { Agent } from "undici";
 
-dns.setDefaultResultOrder("ipv4first");
+try {
+  dns.setDefaultResultOrder?.("ipv4first");
+} catch {
+  // Ignored on runtimes without mutable DNS ordering (e.g. Cloudflare Workers)
+}
+
+const isCloudflareWorkers =
+  typeof navigator !== "undefined" &&
+  navigator.userAgent === "Cloudflare-Workers";
 
 export interface GitLabCommit {
   id: string;
@@ -100,8 +108,7 @@ export async function fetchTodayGitLabCommits(configOverride?: {
         Accept: "application/json",
       },
       signal: AbortSignal.timeout(5000),
-      // @ts-ignore
-      dispatcher: gitlabAgent,
+      ...(!isCloudflareWorkers ? { dispatcher: gitlabAgent } : {}),
     });
 
     if (!response.ok) {
